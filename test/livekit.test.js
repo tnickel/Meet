@@ -45,6 +45,31 @@ describe('LiveKitService', () => {
         ]);
     });
 
+    it('gibt einem neu angelegten Raum das Ende seines Meetings mit', async () => {
+        const { service, calls } = makeService();
+        await service.ensureRoom('123456', Date.parse('2026-12-13T15:00:00Z'));
+        assert.equal(calls.created[0].metadata, '{"endsAt":"2026-12-13T15:00:00.000Z"}');
+    });
+
+    it('bringt einem offenen Raum ein neues Ende bei; einen nicht vorhandenen lässt das kalt', async () => {
+        const { service } = makeService();
+        const updates = [];
+        service.client.updateRoomMetadata = async (name, metadata) => updates.push([name, metadata]);
+        await service.setEndsAt('123456', Date.parse('2026-12-13T16:00:00Z'));
+        assert.deepEqual(updates, [['123456', '{"endsAt":"2026-12-13T16:00:00.000Z"}']]);
+
+        service.client.updateRoomMetadata = async () => {
+            throw Object.assign(new Error('room not found'), { code: 'not_found' });
+        };
+        // Der Raum wird beim nächsten Beitritt mit dem richtigen Ende angelegt
+        await service.setEndsAt('123456', Date.parse('2026-12-13T16:00:00Z'));
+
+        service.client.updateRoomMetadata = async () => {
+            throw new Error('connection refused');
+        };
+        await assert.rejects(service.setEndsAt('123456', Date.now()), /connection refused/);
+    });
+
     it('zählt nur Verbundene', async () => {
         const { service } = makeService({
             participants: [{ state: 'ACTIVE' }, { state: 'DISCONNECTED' }, { state: 'JOINING' }],

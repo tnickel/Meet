@@ -96,6 +96,8 @@ try {
     } else {
         for (const [title, suite] of chosen) {
             checks.group(title);
+            // Meldungen der Tabs merken sich, in welcher Gruppe sie auftraten
+            t.group = title;
             try {
                 await suite({ env, t, check: checks.check });
             } catch (error) {
@@ -142,7 +144,9 @@ try {
             // Der ganze Wortlaut steht in einer Datei des Laufs, hier nur ein Überblick
             fs.writeFileSync(path.join(env.dir, 'meldungen-im-browser.json'), JSON.stringify(errors, null, 2));
             brief = ` (${errors.length} Meldungen, Wortlaut in meldungen-im-browser.json): ${errors
-                .flatMap(({ name, errors: messages }) => messages.slice(0, 2).map((message) => `${name}: [${message.kind}] ${message.text.slice(0, 140)}`))
+                .flatMap(({ name, group, errors: messages }) =>
+                    messages.slice(0, 2).map((message) => `${name} (${group || 'ohne Gruppe'}): [${message.kind}] ${message.text.slice(0, 140)} um ${(message.at || '').slice(11, 23)} UTC`),
+                )
                 .slice(0, 4)
                 .join(' | ')}`;
         }

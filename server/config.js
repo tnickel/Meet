@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPasswordHash } from './auth.js';
 
 // Projektwurzel = ein Ordner über server/
 export const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -86,6 +87,12 @@ export function configProblems(config) {
     const problems = [...config.issues];
     if (!config.adminPasswordHash) {
         problems.push('ADMIN_PASSWORD_HASH fehlt (erzeugen mit: npm run hash-password).');
+    } else if (!isPasswordHash(config.adminPasswordHash)) {
+        // Mit einem kaputten Hash liefe der Server an, ließe aber niemanden mehr hinein
+        problems.push(
+            'ADMIN_PASSWORD_HASH hat nicht die Form scrypt$N$r$p$salz$hash; damit würde keine Anmeldung gelingen. ' +
+                'In .env gehört der Wert in einfache Anführungszeichen: Docker Compose ersetzt sonst alles nach einem $.',
+        );
     }
     if (config.sessionSecret.length < 32) {
         problems.push('SESSION_SECRET fehlt oder ist kürzer als 32 Zeichen (erzeugen mit: npm run setup).');

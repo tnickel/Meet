@@ -69,17 +69,29 @@
                 <div class="result" id="create-result" hidden>
                     <p class="eyebrow">Meeting angelegt · <span id="result-time"></span></p>
                     <p class="result-code" id="result-code"></p>
-                    <p class="result-link" id="result-link"></p>
-                    <button class="btn btn-secondary" type="button" id="copy-button">
-                        <span data-icon="copy"></span><span>Link kopieren</span>
-                    </button>
+                    <!-- Die Adresse ist ein Link; sein Ziel setzt admin.js aus der Zahl des Meetings.
+                         Dasselbe Ziel hat „Meeting öffnen": ein Link, der die Einstiegsseite des
+                         Meetings in einem neuen Tab öffnet. Die Verwaltung bleibt offen -->
+                    <a class="result-link" id="result-link" target="_blank" rel="noopener"></a>
+                    <div class="result-actions">
+                        <a class="btn btn-primary" id="open-button" target="_blank" rel="noopener">
+                            <span data-icon="external"></span><span>Meeting öffnen</span>
+                        </a>
+                        <button class="btn btn-secondary" type="button" id="copy-button">
+                            <span data-icon="copy"></span><span>Link kopieren</span>
+                        </button>
+                    </div>
                 </div>
             </section>
 
             <!-- admin-list: die Karte der Liste misst ihre Breite; passt die Tabelle nicht
                  hinein, zeigt style.css jedes Meeting als Block -->
             <section class="card admin-list">
-                <h2>Alle Meetings</h2>
+                <!-- Der Schalter blendet beendete Meetings aus (admin-list.js, admin.js) -->
+                <div class="list-head">
+                    <h2>Alle Meetings</h2>
+                    <label class="check"><input type="checkbox" id="hide-ended" checked>Beendete ausblenden</label>
+                </div>
                 <p class="message" id="list-message" role="alert" hidden></p>
                 <div class="table-wrap">
                     <table class="table">
@@ -99,5 +111,31 @@
             </section>
         </div>
     </main>
+
+    <!-- Zeitraum eines Meetings ändern (admin.js): verlängern, verlegen, wieder öffnen -->
+    <dialog class="dialog" id="window-dialog" aria-labelledby="window-title">
+        <form id="window-form" novalidate>
+            <div class="dialog-header">
+                <h2 id="window-title">Zeitraum ändern</h2>
+                <button class="icon-button" type="button" id="window-close" data-icon="close" aria-label="Schließen"></button>
+            </div>
+            <p class="dialog-hinweis" id="window-hinweis"></p>
+            <div class="field-list">
+                <label class="field">
+                    <span class="field-label">Von</span>
+                    <input class="input" id="window-start" type="datetime-local" required>
+                </label>
+                <label class="field">
+                    <span class="field-label">Bis</span>
+                    <input class="input" id="window-end" type="datetime-local" required>
+                </label>
+            </div>
+            <p class="message" id="window-message" role="alert" hidden></p>
+            <div class="dialog-actions">
+                <button class="btn btn-secondary" type="button" id="window-cancel">Abbrechen</button>
+                <button class="btn btn-primary" type="submit" id="window-save">Übernehmen</button>
+            </div>
+        </form>
+    </dialog>
 </body>
 </html>

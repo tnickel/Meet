@@ -23,8 +23,10 @@ room:
   max_participants: 5
 
 # Relay für Teilnehmer in sehr strengen Netzen (z. B. Firmennetze). Braucht ein
-# Zertifikat für die Domain unten; kopiert wird es durch
-# deploy/livekit-certs.sh. Port 443 gehört nginx, deshalb hier 5349.
+# Zertifikat für die Domain unten; kopiert wird es durch deploy/livekit-certs.sh.
+# Grenze (gemessen am 13.12.2026): LiveKit 1.14.0 nennt den Browsern den verschlüsselten
+# Relay fest unter Port 443, egal welcher Port bei tls_port steht. 443 gehört nginx, der
+# Relay über TLS erreicht deshalb keinen Browser. Wirksam ist nur der mit udp_port.
 turn:
   enabled: true
   domain: turn.meet.tnickel-ki.de

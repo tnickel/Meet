@@ -65,6 +65,9 @@ export async function takePictures({ env, t, check }) {
     })()`);
     await admin.waitFor(`!document.getElementById('create-result').hidden`, { label: 'Meeting angelegt' });
     check('Verwaltung: das Meeting trägt die Zahl der Anleitung', (await admin.evaluate(`document.getElementById('result-code').textContent`)) === PICTURE_CODE);
+    // Das Ergebnis reicht mit seinen zwei Schaltflächen über 820 Pixel hinaus: Für dieses
+    // Bild ist das Fenster höher, damit die ganze Karte zu sehen ist
+    await admin.setViewport(1280, 900);
     await shot(admin, 'verwaltung');
 
     // ─── Einstieg ───

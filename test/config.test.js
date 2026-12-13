@@ -108,6 +108,16 @@ describe('configProblems', () => {
         assert.match(problems[2], /LIVEKIT_API_KEY \/ LIVEKIT_API_SECRET fehlen/);
     });
 
+    it('verweigert den Start bei einem Hash, der kein Passwort annimmt', () => {
+        // So sieht der Hash aus, nachdem Docker Compose alles nach einem $ ersetzt hat
+        for (const ADMIN_PASSWORD_HASH of ['scrypt1638481', 'scrypt$16384$8$1$ab', 'scrypt$16384$8$1$ab$cd$ef']) {
+            const problems = configProblems(loadConfig({ ...base, ADMIN_PASSWORD_HASH }));
+            assert.equal(problems.length, 1, ADMIN_PASSWORD_HASH);
+            assert.match(problems[0], /ADMIN_PASSWORD_HASH hat nicht die Form scrypt\$N\$r\$p\$salz\$hash/);
+            assert.match(problems[0], /einfache Anführungszeichen/);
+        }
+    });
+
     it('verlangt ein ausreichend langes Sitzungsgeheimnis', () => {
         assert.match(configProblems(loadConfig({ ...base, SESSION_SECRET: 'kurz' }))[0], /SESSION_SECRET/);
         assert.equal(configProblems(loadConfig({ ...base, SESSION_SECRET: 'x'.repeat(32) })).length, 0);

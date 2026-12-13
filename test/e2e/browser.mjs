@@ -32,6 +32,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 //   anzeige     die aktuelle Bildschirm-Spur (etwa für die Leiste des Browsers),
 //   bildschirmTon  false: der Bildschirm liefert keinen Ton mit, auch wenn die Seite ihn
 //               anfordert (wie ein Browser oder Nutzer ohne Häkchen für den Ton),
+//   mikrofonLaut true: das Kunstmikrofon liefert einen Ton (sonst Stille), etwa für die
+//               Anzeige im Gerätefenster, ob das Mikrofon etwas aufnimmt,
+//   kopie       der zuletzt kopierte Text (die Zwischenablage des Tests ist eine eigene:
+//               der Test überschreibt nichts, was im echten Zwischenspeicher steht),
+//   kopieVerweigern  true: das Kopieren scheitert, wie ohne Erlaubnis des Browsers,
+//   vollbildVerweigern  true: die Vollbild-Anfrage scheitert. Das Vollbild selbst ist
+//               eine Nachbildung (der Test-Browser kennt keines, siehe unten),
 //   netz        Störquelle für die Verbindungsanzeige: null (ausgeschaltet) oder
 //               { antwortzeit: Millisekunden, verlust: Prozent der Pakete }. Sie verbiegt
 //               die Verbindungsstatistik des Browsers für die Seite, als wäre die Leitung
@@ -42,11 +49,50 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // 13.12.2026: 32 s „offline" ohne eine Unterbrechung).
 const SYNTHETIC_MEDIA = String.raw`
 (() => {
-    const e2e = (window.__meetE2E = { anzeige: null, bildschirmTon: true, verweigern: false, abruf: 0, name: 'Gast', farbton: null, muster: true, netz: null, spuren: [] });
+    const e2e = (window.__meetE2E = { anzeige: null, bildschirmTon: true, verweigern: false, abruf: 0, name: 'Gast', farbton: null, muster: true, netz: null, spuren: [], kopie: '', kopieVerweigern: false, vollbildVerweigern: false });
     const merken = (stream) => {
         for (const track of stream.getTracks()) e2e.spuren.push(track);
         return stream;
     };
+
+    // Die Zwischenablage des Tests: nimmt den Text auf (e2e.kopie) und scheitert auf
+    // Wunsch (e2e.kopieVerweigern). So bleibt der echte Zwischenspeicher des Rechners unberührt
+    Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+            writeText: async (text) => {
+                if (e2e.kopieVerweigern) throw new DOMException('Kopieren nicht erlaubt', 'NotAllowedError');
+                e2e.kopie = String(text);
+            },
+        },
+    });
+
+    // Vollbild: Der fensterlose Test-Browser verweigert das echte Vollbild, auch nach einem
+    // Klick („not granted", gemessen am 13.12.2026 mit HeadlessChrome 158). Die Seite bekommt
+    // hier eine Nachbildung der Schnittstelle: Sie merkt sich das Element als
+    // document.fullscreenElement und meldet den Wechsel wie der Browser. Das Aussehen im
+    // echten Vollbild lässt sich so nicht prüfen, den Ablauf schon. e2e.vollbildVerweigern
+    // lässt die Anfrage scheitern, wie ein Browser, der sie ablehnt
+    let vollbild = null;
+    const vollbildWechsel = () => document.dispatchEvent(new Event('fullscreenchange'));
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => vollbild });
+    Object.defineProperty(Element.prototype, 'requestFullscreen', {
+        configurable: true,
+        value() {
+            if (e2e.vollbildVerweigern) return Promise.reject(new TypeError('not granted'));
+            vollbild = this;
+            vollbildWechsel();
+            return Promise.resolve();
+        },
+    });
+    Object.defineProperty(document, 'exitFullscreen', {
+        configurable: true,
+        value() {
+            vollbild = null;
+            vollbildWechsel();
+            return Promise.resolve();
+        },
+    });
     const farbton = (text) => {
         let zahl = 0;
         for (const zeichen of text) zahl = (zahl * 31 + zeichen.charCodeAt(0)) >>> 0;
@@ -174,6 +220,32 @@ const SYNTHETIC_MEDIA = String.raw`
         return ziel.stream.getAudioTracks()[0];
     };
 
+    // Mikrofon: ein Dauerton hinter einem Lautstärkeregler. e2e.mikrofonLaut macht ihn
+    // hörbar (standardmäßig still). Der Ton geht nur in die Spur, die zum Meeting gesendet
+    // wird, nie an die Lautsprecher des Rechners
+    const lautstaerken = [];
+    let mikrofonLaut = false;
+    const mikrofon = () => {
+        tonkontext ??= new AudioContext();
+        const ziel = tonkontext.createMediaStreamDestination();
+        const ton = tonkontext.createOscillator();
+        ton.frequency.value = 440;
+        const lautstaerke = tonkontext.createGain();
+        lautstaerke.gain.value = mikrofonLaut ? 0.25 : 0;
+        ton.connect(lautstaerke);
+        lautstaerke.connect(ziel);
+        ton.start();
+        lautstaerken.push(lautstaerke);
+        return ziel.stream.getAudioTracks()[0];
+    };
+    Object.defineProperty(e2e, 'mikrofonLaut', {
+        get: () => mikrofonLaut,
+        set: (wert) => {
+            mikrofonLaut = wert === true;
+            for (const knoten of lautstaerken) knoten.gain.value = mikrofonLaut ? 0.25 : 0;
+        },
+    });
+
     MediaDevices.prototype.getUserMedia = async function (constraints) {
         const verweigert = (art) => e2e.verweigern === true || e2e.verweigern === art;
         if ((constraints?.audio && verweigert('audio')) || (constraints?.video && verweigert('video'))) {
@@ -181,7 +253,7 @@ const SYNTHETIC_MEDIA = String.raw`
         }
         const stream = new MediaStream();
         if (constraints?.video) stream.addTrack(kamera().captureStream(20).getVideoTracks()[0]);
-        if (constraints?.audio) stream.addTrack(tonspur());
+        if (constraints?.audio) stream.addTrack(mikrofon());
         e2e.abruf += 1;
         return merken(stream);
     };
@@ -244,7 +316,7 @@ const SYNTHETIC_MEDIA = String.raw`
 `;
 
 // Eine Verbindung zur Debug-Schnittstelle eines Tabs oder des Browsers
-class Connection {
+export class Connection {
     constructor(socket) {
         this.socket = socket;
         this.nextId = 0;
@@ -338,11 +410,11 @@ export class Page {
         connection.on('Runtime.consoleAPICalled', (event) => {
             const text = event.args.map((arg) => arg.value ?? arg.description ?? '').join(' ');
             this.console.push({ type: event.type, text });
-            if (event.type === 'error') this.errors.push({ kind: 'console', text });
+            if (event.type === 'error') this.errors.push({ kind: 'console', text, at: new Date().toISOString() });
         });
         connection.on('Runtime.exceptionThrown', (event) => {
             const details = event.exceptionDetails;
-            this.errors.push({ kind: 'exception', text: details.exception?.description || details.text });
+            this.errors.push({ kind: 'exception', text: details.exception?.description || details.text, at: new Date().toISOString() });
         });
         connection.on('Log.entryAdded', ({ entry }) => {
             if (entry.level !== 'error') return;
@@ -351,7 +423,7 @@ export class Page {
             // Inhalte, nicht geladene Dateien, Abstürze des Servers (5xx)
             const status = entry.networkInfo?.statusCode ?? Number(/status of (\d{3})/.exec(entry.text)?.[1] ?? 0);
             if (entry.source === 'network' && /\/api\//.test(entry.url ?? '') && status >= 400 && status < 500) return;
-            this.errors.push({ kind: entry.source, text: `${entry.text} ${entry.url || ''}`.trim() });
+            this.errors.push({ kind: entry.source, text: `${entry.text} ${entry.url || ''}`.trim(), at: new Date().toISOString() });
         });
     }
 
@@ -450,8 +522,9 @@ export class Page {
     }
 
     // Klick mit der Maus auf die Mitte des Elements. Scheitert, wenn es fehlt,
-    // unsichtbar, abgeschaltet oder von etwas anderem verdeckt ist.
-    async click(selector) {
+    // unsichtbar, abgeschaltet oder von etwas anderem verdeckt ist. clickCount: 2 meldet
+    // den Klick als zweiten eines Doppelklicks
+    async click(selector, { clickCount = 1 } = {}) {
         const point = await this.evaluate(`(() => {
             const element = document.querySelector(${JSON.stringify(selector)});
             if (!element) return { problem: 'nicht gefunden' };
@@ -470,9 +543,15 @@ export class Page {
                 x: point.x,
                 y: point.y,
                 button: 'left',
-                clickCount: 1,
+                clickCount,
             });
         }
+    }
+
+    // Doppelklick auf die Mitte des Elements
+    async dblclick(selector) {
+        await this.click(selector);
+        await this.click(selector, { clickCount: 2 });
     }
 
     // Tippt in ein Feld und ersetzt dessen Inhalt
@@ -482,11 +561,28 @@ export class Page {
         await this.connection.send('Input.insertText', { text });
     }
 
-    // Eine Taste: etwa 'Enter' oder 'Escape'
-    async press(key) {
-        const codes = { Enter: 13, Escape: 27, Tab: 9 };
-        const base = { key, code: key, windowsVirtualKeyCode: codes[key], nativeVirtualKeyCode: codes[key] };
-        await this.connection.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    // Eine Taste ('Enter', 'Escape') oder eine Kombination ('Control+d', 'Control+Shift+b',
+    // '?'): Zusatztasten vor dem letzten Plus, genannt Control, Shift, Alt und Meta
+    async press(keys) {
+        const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+        const NAMED = { Enter: ['Enter', 13], Escape: ['Escape', 27], Tab: ['Tab', 9] };
+        const parts = keys.split('+');
+        const last = parts.pop();
+        // ? ist Umschalt und /
+        const modifiers = parts.reduce((bits, name) => bits | (MODIFIERS[name] || 0), 0) | (last === '?' ? MODIFIERS.Shift : 0);
+        const letter = /^[a-z]$/i.exec(last);
+        const virtual = letter ? last.toUpperCase().charCodeAt(0) : NAMED[last]?.[1] ?? 191;
+        const base = {
+            key: letter ? (modifiers & MODIFIERS.Shift ? last.toUpperCase() : last) : last,
+            code: letter ? `Key${last.toUpperCase()}` : NAMED[last]?.[0] ?? 'Slash',
+            windowsVirtualKeyCode: virtual,
+            nativeVirtualKeyCode: virtual,
+            modifiers,
+        };
+        // Das Zeichen, das die Taste schreibt: nur ohne Strg, Alt und Meta. Enter meldet \r
+        const plain = !(modifiers & (MODIFIERS.Alt | MODIFIERS.Control | MODIFIERS.Meta));
+        const text = last === 'Enter' ? '\r' : plain && !NAMED[last] ? last : undefined;
+        await this.connection.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(text === undefined ? {} : { text }) });
         await this.connection.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     }
 

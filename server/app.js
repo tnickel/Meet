@@ -7,6 +7,7 @@ import {
     normalizeName,
     normalizeTitle,
     validateWindow,
+    validateWindowChange,
     generateCode,
     adminMeeting,
 } from './meetings.js';
@@ -224,7 +225,7 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
 
             const { maxParticipants, limits } = config;
             try {
-                await livekit.ensureRoom(code);
+                await livekit.ensureRoom(code, meeting.endsAt);
                 const participants = await livekit.countParticipants(code);
                 if (participants >= maxParticipants) {
                     reject(403, `Dieses Meeting ist voll (maximal ${maxParticipants} Personen).`);
@@ -419,6 +420,51 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
             });
             log.info(`Meeting ${code} angelegt`);
             res.status(201).json({ meeting: await withParticipants(meeting, at) });
+        }),
+    );
+
+    // Zeitraum ändern: verlängern, verlegen, ein abgelaufenes Meeting wieder öffnen. Was
+    // die Verwaltung selbst beendet hat, bleibt beendet (409).
+    app.patch(
+        '/api/admin/meetings/:code',
+        requireAdmin,
+        handle(async (req, res) => {
+            const at = now();
+            const meeting = CODE_PATTERN.test(req.params.code) ? store.get(req.params.code) : undefined;
+            if (!meeting) throw new ApiError(404, 'Meeting nicht gefunden.');
+            if (meeting.endedAt) throw new ApiError(409, 'Ein beendetes Meeting lässt sich nicht mehr ändern.');
+
+            const body = req.body || {};
+            const errors = validateWindowChange(meeting, body, at);
+            if (errors.length) throw new ApiError(400, errors[0], { errors });
+
+            // Ein abgelaufenes Meeting wird wieder geöffnet: Dafür gilt die Zahl der offenen
+            if (statusOf(meeting, at) === 'ended') {
+                const open = store.all().filter((other) => other.code !== meeting.code && statusOf(other, at) !== 'ended').length;
+                if (open >= config.limits.maxOpenMeetings) {
+                    throw new ApiError(400, `Es gibt bereits ${config.limits.maxOpenMeetings} offene Meetings.`);
+                }
+            }
+
+            const iso = (value) => new Date(Date.parse(value)).toISOString();
+            const updated = store.update(meeting.code, {
+                ...(body.startsAt !== undefined ? { startsAt: iso(body.startsAt) } : {}),
+                ...(body.endsAt !== undefined ? { endsAt: iso(body.endsAt) } : {}),
+                // Das Meeting läuft wieder oder beginnt später: Sein Raum war vielleicht
+                // geschlossen (die Zeit war abgelaufen), er gilt wieder als offen
+                closedAt: undefined,
+            });
+            // Alle im Raum sollen das neue Ende erfahren. Klappt es nicht, steht es beim
+            // nächsten Beitritt; die Verwaltung erfährt es (informed)
+            let informed = true;
+            try {
+                await livekit.setEndsAt(updated.code, updated.endsAt);
+            } catch (err) {
+                informed = false;
+                log.error(`Raum ${updated.code} konnte nicht über das neue Ende informiert werden:`, err);
+            }
+            log.info(`Meeting ${updated.code} geändert: ${updated.startsAt} bis ${updated.endsAt}`);
+            res.json({ meeting: await withParticipants(updated, at), informed });
         }),
     );
 

@@ -34,6 +34,8 @@ services:
     # Ebenfalls im Server-Netz; die App lauscht laut .env nur auf 127.0.0.1:3005,
     # nginx leitet https://meet.tnickel-ki.de dorthin weiter.
     network_mode: host
+    # Compose wertet in den Werten dieser Datei $ als Anfang einer Variablen. Der
+    # Passwort-Hash enthält $, er steht darum in .env in einfachen Anführungszeichen.
     env_file:
       - .env
     environment:

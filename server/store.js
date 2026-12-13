@@ -39,11 +39,16 @@ export class MeetingStore {
         return meeting;
     }
 
+    // changes: was anders werden soll. Ein Wert undefined nimmt das Feld weg
     update(code, changes) {
         // Ohne diese Prüfung würde eine unbekannte Zahl einen Datensatz nur aus den
         // Änderungen anlegen
         if (!this.meetings.has(code)) throw new Error(`Meeting ${code} nicht gefunden.`);
-        const meeting = { ...this.meetings.get(code), ...changes };
+        const meeting = { ...this.meetings.get(code) };
+        for (const [key, value] of Object.entries(changes)) {
+            if (value === undefined) delete meeting[key];
+            else meeting[key] = value;
+        }
         this.meetings.set(code, meeting);
         this.save();
         return meeting;

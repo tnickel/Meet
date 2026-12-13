@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
-import { SCRYPT, hashCost, hashPassword, verifyPassword, parseCookies, Sessions } from '../server/auth.js';
+import { SCRYPT, hashCost, hashPassword, verifyPassword, isPasswordHash, parseCookies, Sessions } from '../server/auth.js';
 import { RateLimiter } from '../server/limiter.js';
 
 // Der volle Aufwand kostet etwa 300 ms je Hash; nur die Tests, die ihn selbst prüfen,
@@ -52,6 +52,29 @@ describe('Passwort-Hash', () => {
     it('übersteht kaputte Hashes ohne Absturz', async () => {
         for (const stored of ['', 'scrypt$1$2', 'abc$1$2$3$zz$yy', 'scrypt$abc$8$1$ab$cd', 'scrypt$2$8$1$ab$cd', undefined]) {
             assert.equal(await verifyPassword('passwort', stored), false, String(stored));
+        }
+    });
+
+    it('erkennt, ob ein Wert die Form eines Hash hat', () => {
+        for (const stored of ['scrypt$16384$8$1$ab$cd', `scrypt$131072$8$1$${'ab'.repeat(16)}$${'cd'.repeat(32)}`, 'scrypt$1024$8$1$AB$CD']) {
+            assert.equal(isPasswordHash(stored), true, stored);
+        }
+        // Steht der Hash in .env für Docker Compose ohne einfache Anführungszeichen, wird
+        // alles nach einem $ als Variable gedeutet und durch leer ersetzt
+        for (const stored of [
+            'scrypt1638481',
+            'scrypt$16384$8$1',
+            'scrypt$16384$8$1$ab',
+            'scrypt$16384$8$1$ab$cd$ef',
+            'scrypt$N$r$p$ab$cd',
+            'scrypt$16384$r$1$ab$cd',
+            'scrypt$0$8$1$ab$cd',
+            'scrypt$16384$8$1$ag$cd',
+            'bcrypt$16384$8$1$ab$cd',
+            '',
+            undefined,
+        ]) {
+            assert.equal(isPasswordHash(stored), false, String(stored));
         }
     });
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { refreshDelay, sortMeetings } from '../src/client/admin-list.js';
+import { refreshDelay, sortMeetings, visibleMeetings, meetingPath } from '../src/client/admin-list.js';
 import { REFRESH_ACTIVE_MS, REFRESH_IDLE_MS } from '../src/client/admin-list.js';
 import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName, toLocalInputValue } from '../src/client/ui.js';
 
@@ -39,7 +39,7 @@ describe('Icon', () => {
     it('liefert ein eingebettetes SVG für bekannte Namen und nichts für unbekannte', () => {
         assert.match(icon('signal'), /^<svg[^>]*aria-hidden="true">.*<\/svg>$/);
         assert.equal((icon('signal').match(/signal-bar /g) || []).length, 4, 'vier Balken');
-        for (const name of ['mic', 'micOff', 'camera', 'cameraOff', 'screen', 'chat', 'leave', 'settings', 'hintergrund', 'plus', 'copy', 'check', 'logout', 'volume', 'users', 'close']) {
+        for (const name of ['mic', 'micOff', 'camera', 'cameraOff', 'screen', 'chat', 'leave', 'settings', 'hintergrund', 'plus', 'copy', 'check', 'logout', 'volume', 'users', 'close', 'external']) {
             assert.match(icon(name), /^<svg class="icon" viewBox="0 0 24 24"/, name);
         }
         assert.equal(icon('gibt-es-nicht'), '');
@@ -97,5 +97,32 @@ describe('Meeting-Liste der Verwaltung', () => {
         assert.equal(refreshDelay([meeting('1', 'scheduled', iso(1.9))], now), REFRESH_ACTIVE_MS);
         assert.equal(REFRESH_ACTIVE_MS, 10_000);
         assert.equal(REFRESH_IDLE_MS, 60_000);
+    });
+
+    it('blendet mit eingeschaltetem Schalter die beendeten aus und zählt sie', () => {
+        const list = [meeting('1', 'active', '2026-12-13T14:00:00Z'), meeting('2', 'ended', '2026-12-13T12:00:00Z'), meeting('3', 'scheduled', '2026-12-13T16:00:00Z'), meeting('4', 'ended', '2026-12-13T10:00:00Z')];
+        assert.deepEqual(visibleMeetings(list, { hideEnded: true }), { shown: [list[0], list[2]], hidden: 2 });
+    });
+
+    it('zeigt mit ausgeschaltetem Schalter alles, auch wenn nur Beendete da sind', () => {
+        const list = [meeting('1', 'ended', '2026-12-13T12:00:00Z'), meeting('2', 'ended', '2026-12-13T10:00:00Z')];
+        assert.deepEqual(visibleMeetings(list, { hideEnded: false }), { shown: list, hidden: 0 });
+        assert.deepEqual(visibleMeetings(list, {}), { shown: list, hidden: 0 });
+        assert.deepEqual(visibleMeetings(list, { hideEnded: true }), { shown: [], hidden: 2 });
+    });
+
+    it('nimmt es mit einer leeren oder fehlenden Liste', () => {
+        assert.deepEqual(visibleMeetings([], { hideEnded: true }), { shown: [], hidden: 0 });
+        assert.deepEqual(visibleMeetings(undefined, { hideEnded: true }), { shown: [], hidden: 0 });
+    });
+
+    it('nennt für eine echte Meeting-Zahl den Pfad ihrer Einstiegsseite, sonst nichts', () => {
+        // Das Ziel von „Meeting öffnen" und der Zahl in der Liste entsteht aus der Zahl,
+        // nie aus einer Adresse, die eine Antwort enthalten könnte. So führt der Link
+        // immer auf diese Seite und nirgends sonst hin
+        assert.equal(meetingPath('362629'), '/362629');
+        for (const code of ['', '12345', '1234567', '12a456', '12345 ', 'javascript:alert(1)', '//boese.example/123456', undefined, null, 362629]) {
+            assert.equal(meetingPath(code), '', String(code));
+        }
     });
 });

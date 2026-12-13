@@ -58,5 +58,7 @@ if (password !== confirmation) fail('Die Eingaben stimmen nicht überein.');
 const hash = await hashPassword(password);
 done = true;
 console.log('\nDiese Zeile in .env bei ADMIN_PASSWORD_HASH eintragen:\n');
-console.log(`ADMIN_PASSWORD_HASH=${hash}\n`);
+// Die einfachen Anführungszeichen gehören dazu: Docker Compose auf dem Server ersetzt
+// sonst alles nach einem $ im Hash durch leer, und keine Anmeldung gelingt mehr.
+console.log(`ADMIN_PASSWORD_HASH='${hash}'\n`);
 if (!(await verifyPassword(password, hash))) fail('Der Hash konnte nicht geprüft werden. Bitte erneut versuchen.');

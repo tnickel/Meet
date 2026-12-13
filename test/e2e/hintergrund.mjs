@@ -84,10 +84,43 @@ export async function run({ env, t, check }) {
     await a.waitFor(`document.getElementById('settings-dialog').open`, { label: 'Gerätefenster offen' });
     const lists = await a.evaluate(`['mic-select', 'camera-select', 'speaker-select'].map((id) => document.getElementById(id).options.length)`);
     check('das Gerätefenster listet Mikrofon, Kamera und Lautsprecher', lists.every((length) => length >= 1), lists.join());
+
+    // ─── Mikrofon-Anzeige ───
+    // Sie sagt, ob das Mikrofon etwas aufnimmt. Das Kunstmikrofon ist still, bis der Test
+    // es laut schaltet (browser.mjs)
+    const meterState = (page) =>
+        page.evaluate(`({ satz: document.getElementById('mic-state').textContent, wert: Number(document.getElementById('mic-bars').getAttribute('aria-valuenow')), text: document.getElementById('mic-bars').getAttribute('aria-valuetext'), leuchtend: document.querySelectorAll('#mic-bars .lit').length, einschalten: !document.getElementById('mic-enable').hidden })`);
+    await a.waitFor(`document.getElementById('mic-state').textContent.includes('ist still')`, { label: 'Anzeige: still' });
+    const quiet = await meterState(a);
+    check('Mikrofon-Anzeige: ein stilles Mikrofon zeigt weit unten an und sagt es', quiet.text === 'still' && quiet.leuchtend <= 4 && quiet.einschalten === false, JSON.stringify(quiet));
+
+    await a.evaluate('window.__meetE2E.mikrofonLaut = true');
+    await a.waitFor(`document.getElementById('mic-bars').getAttribute('aria-valuetext') === 'nimmt auf'`, { label: 'Anzeige: nimmt auf', timeout: 6000 });
+    const loud = await meterState(a);
+    check('Mikrofon-Anzeige: ein aufnehmendes Mikrofon schlägt deutlich aus und sagt es', loud.satz === 'Das Mikrofon nimmt etwas auf.' && loud.wert > 50 && loud.leuchtend > 12, JSON.stringify(loud));
+
+    await a.evaluate('window.__meetE2E.mikrofonLaut = false');
+    await a.waitFor(`document.getElementById('mic-state').textContent.includes('ist still')`, { label: 'Anzeige: wieder still', timeout: 6000 });
+    check('Mikrofon-Anzeige: nach dem Schweigen fällt sie wieder ab', (await meterState(a)).leuchtend <= 4, JSON.stringify(await meterState(a)));
+
     await a.click('#settings-close');
     check('das Gerätefenster schließt über das Kreuz', !(await dialogOpen(a, 'settings-dialog')));
+
+    // Ein ausgeschaltetes Mikrofon: Die Anzeige sagt es und schaltet es auf Wunsch ein
+    await a.click('#toggle-mic');
+    await a.waitFor(`document.getElementById('toggle-mic').getAttribute('aria-pressed') === 'false'`, { label: 'Mikrofon aus' });
     await a.click('#toggle-settings');
-    await a.waitFor(`document.getElementById('settings-dialog').open`);
+    // Der Satz steht schon, bevor das Fenster aufgeht (die Messung beginnt im Klick): erst das Fenster abwarten
+    await a.waitFor(`document.getElementById('settings-dialog').open`, { label: 'Gerätefenster offen bei ausgeschaltetem Mikrofon' });
+    await a.waitFor(`document.getElementById('mic-state').textContent === 'Das Mikrofon ist ausgeschaltet.'`, { label: 'Anzeige: ausgeschaltet' });
+    const off = await meterState(a);
+    check('Mikrofon-Anzeige: ein ausgeschaltetes Mikrofon zeigt nichts an und bietet das Einschalten an', off.leuchtend === 0 && off.wert === 0 && off.text === 'ausgeschaltet' && off.einschalten === true, JSON.stringify(off));
+    await a.click('#mic-enable');
+    await a.waitFor(`document.getElementById('toggle-mic').getAttribute('aria-pressed') === 'true'`, { label: '„Einschalten" schaltet das Mikrofon ein' });
+    await a.waitFor(`document.getElementById('mic-state').textContent.includes('ist still')`, { label: 'Anzeige nach dem Einschalten' });
+    check('Mikrofon-Anzeige: „Einschalten" macht das Mikrofon an, der Vorschlag verschwindet', (await meterState(a)).einschalten === false);
+
+    // Das Fenster ist noch offen („Einschalten" schließt es nicht)
     await a.press('Escape');
     await sleep(400);
     check('das Gerätefenster schließt mit Escape', !(await dialogOpen(a, 'settings-dialog')));
@@ -108,7 +141,10 @@ export async function run({ env, t, check }) {
     await cara.page.evaluate(`window.__meetE2E.verweigern = false`);
     await cara.page.evaluate(`[...document.querySelectorAll('#banner button')].find((el) => el.textContent === 'Erneut versuchen').click()`);
     await cara.page.waitFor(`document.getElementById('banner').hidden`, { label: 'Hinweis weg nach erneutem Versuch' });
-    check('„Erneut versuchen" holt die Geräte ein, der Hinweis verschwindet', (await cara.page.evaluate(`document.querySelector('#tiles .tile.local video')?.videoWidth`)) > 0);
+    check('„Erneut versuchen" holt die Geräte ein, der Hinweis verschwindet', true);
+    // Das eigene Bild braucht nach dem Einschalten einen Augenblick bis zum ersten Bild
+    await cara.page.waitFor(`(document.querySelector('#tiles .tile.local video')?.videoWidth ?? 0) > 0`, { label: 'Caras eigenes Bild läuft' });
+    check('nach „Erneut versuchen" läuft das eigene Bild', true);
     await ben.waitFor(`(() => { const tile = [...document.querySelectorAll('#tiles .tile:not(.tile-screen)')].find((el) => el.querySelector('.tile-name').textContent === 'Cara'); return !tile.classList.contains('no-video') && !tile.classList.contains('muted') && tile.querySelector('video').videoWidth > 0; })()`, { label: 'Ben sieht Cara mit Bild' });
     const caraBeiBen = await tileState(ben, 'Cara');
     check('nach dem erneuten Versuch sehen die anderen Bild und Ton von Cara', caraBeiBen?.playing && caraBeiBen.frames > 0 && caraBeiBen.audioLive === true && !caraBeiBen.muted && !caraBeiBen.noVideo, JSON.stringify(caraBeiBen));
@@ -129,6 +165,12 @@ export async function run({ env, t, check }) {
     await a.waitFor(`(() => { const tile = [...document.querySelectorAll('#tiles .tile:not(.tile-screen)')].find((el) => el.querySelector('.tile-name').textContent === 'David'); return tile && !tile.classList.contains('no-video') && tile.querySelector('video').videoWidth > 0; })()`, { label: 'Anna sieht Davids Bild' });
     const davidBeiAnna = await tileState(a, 'David');
     check('nur das Mikrofon verweigert: das Bild der Person kommt an, stumm', davidBeiAnna?.frames > 0 && davidBeiAnna?.muted === true && davidBeiAnna?.noVideo === false, JSON.stringify(davidBeiAnna));
+    // Im Gerätefenster sagt die Anzeige, dass kein Mikrofon in Gebrauch ist
+    await david.page.click('#toggle-settings');
+    await david.page.waitFor(`document.getElementById('settings-dialog').open`, { label: 'David: Gerätefenster offen' });
+    await david.page.waitFor(`document.getElementById('mic-state').textContent === 'Kein Mikrofon in Gebrauch. Bitte die Freigabe im Browser prüfen.'`, { label: 'Anzeige: kein Mikrofon' });
+    check('Mikrofon-Anzeige: ohne Mikrofon sagt sie, dass keines in Gebrauch ist', (await meterState(david.page)).leuchtend === 0);
+    await david.page.click('#settings-close');
     await david.page.evaluate(`window.__meetE2E.verweigern = false`);
     await david.page.evaluate(`[...document.querySelectorAll('#banner button')].find((el) => el.textContent === 'Erneut versuchen').click()`);
     await david.page.waitFor(`document.getElementById('banner').hidden`, { label: 'Hinweis weg, Mikrofon frei' });
@@ -166,11 +208,17 @@ export async function run({ env, t, check }) {
     await settled(a, 'Weichzeichner');
     check('Weichzeichner: eingerichtet, die Schaltfläche zeigt ihn als aktiv', (await backgroundPressed(a)) === 'true');
     check('Weichzeichner: in der Auswahl als gewählt markiert', (await chosen(a, 'Weichzeichner')) === 'true');
-    const weich = await seenByBen();
+    // Das weiche Bild muss erst durch den Encoder und den Server zu Ben, und die Erkennung
+    // muss sich erst einspielen: Auf einer stark belasteten Maschine dauert das länger als
+    // die zwei Sekunden, die seenByBen wartet. Darum wird so lange neu gemessen, bis die
+    // Schärfe gefallen ist (höchstens zehn Messungen). Fällt sie nie, schlägt die Prüfung an
+    let weich = await seenByBen();
+    let messungen = 1;
+    for (; messungen < 10 && weich?.backgroundSharpness >= klar.backgroundSharpness * 0.5; messungen++) weich = await seenByBen();
     check(
         'Weichzeichner: die anderen sehen den Hintergrund weichgezogen, die Person bleibt unverändert',
         weich?.backgroundSharpness < klar.backgroundSharpness * 0.5 && showsFace(weich.face),
-        `Schärfe des Hintergrunds vorher ${klar.backgroundSharpness}, nachher ${weich?.backgroundSharpness}; Gesicht ${weich?.face}`,
+        `Schärfe des Hintergrunds vorher ${klar.backgroundSharpness}, nachher ${weich?.backgroundSharpness} nach ${messungen} ${messungen === 1 ? 'Messung' : 'Messungen'}; Gesicht ${weich?.face}`,
     );
     const weichBild = await tileState(ben, 'Anna');
     check('Weichzeichner: das Bild läuft weiter', weichBild?.videoWidth > 0 && weichBild.frames > 0, JSON.stringify(weichBild));

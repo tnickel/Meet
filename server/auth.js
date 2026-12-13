@@ -28,6 +28,21 @@ export function hashCost(stored) {
     return scheme === 'scrypt' && /^\d+$/.test(N) ? Number(N) : 0;
 }
 
+// Sagt, ob ein Wert die Form eines Passwort-Hash hat (scrypt$N$r$p$salz$hash) und sich
+// überhaupt prüfen lässt. Ein andrer Wert würde jede Anmeldung ablehnen. Er entsteht etwa,
+// wenn der Hash in .env für Docker Compose ohne einfache Anführungszeichen steht: Compose
+// ersetzt dann alles nach einem $ durch leer.
+export function isPasswordHash(stored) {
+    const [scheme, N, r, p, saltHex, hashHex, ...rest] = String(stored).split('$');
+    return (
+        scheme === 'scrypt' &&
+        rest.length === 0 &&
+        [N, r, p].every((value) => /^\d+$/.test(value) && Number(value) > 0) &&
+        /^[0-9a-f]+$/i.test(saltHex || '') &&
+        /^[0-9a-f]+$/i.test(hashHex || '')
+    );
+}
+
 // Vergleicht ein Passwort mit einem gespeicherten Hash in konstanter Zeit.
 // Ein kaputter Hash führt zu false statt zu einem Absturz.
 export async function verifyPassword(password, stored) {

@@ -4,15 +4,20 @@ Videomeetings im Browser: Gäste geben ihren Namen und eine 6-stellige Meeting-Z
 und sind drin. Meetings legst du in der Verwaltung an, sie gelten für einen festen
 Zeitraum, und höchstens 5 Personen nehmen teil.
 
-**Stand: 13.12.2026.** Das Programm ist fertig und lokal getestet: 247 automatische Tests
-von Backend und Browser-Logik (`npm test`) und ein Test, der die Bedienung in echten
-Chrome-Fenstern durchspielt (`npm run test:e2e`, 208 Prüfungen): Einstieg, Meeting-Raum,
-Geräte und Hintergrund, Verbindung samt Ausfall des Servers, Qualitätsstufen,
-Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5 Personen. Beide laufen
-ohne Fehler; siehe [Automatische Tests](#automatische-tests). **Auf dem Server ist noch
-nichts eingerichtet:** Der Abschnitt [Auf dem Server einrichten](#auf-dem-server-einrichten)
-ist vorbereitet, aber noch nicht am Server ausgeführt. Was noch niemand geprüft hat,
-steht gesammelt unter [Noch nicht geprüft](#noch-nicht-geprüft).
+**Stand: 13.12.2026.** Das Programm ist fertig und läuft auf dem Server:
+[https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
+mit 296 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 280
+Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
+Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
+Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests).
+
+Auf dem Server selbst geprüft ist, was in [Auf dem Server einrichten](#auf-dem-server-einrichten)
+unter „8. Alles prüfen" steht, und darüber hinaus, dass Ton und Bild von außen über
+IPv4, IPv6 und TCP ankommen. Dabei kam eine Grenze zum Vorschein: **Der Relay-Dienst über
+TLS wirkt nicht**, weil LiveKit seinen Browsern dafür immer Port 443 nennt und der gehört
+nginx (siehe [Schritt 5](#5-zertifikat-hook)). Was noch niemand geprüft hat, steht
+gesammelt unter [Noch nicht geprüft](#noch-nicht-geprüft).
 
 Die Bilder stammen vom lokalen Test. Dort heißt die Adresse `http://localhost:3005/…`,
 auf dem Server steht an dieser Stelle `https://meet.tnickel-ki.de/…`. Die Kamerabilder
@@ -49,6 +54,7 @@ in den Fotos sind Testbilder: gezeichnete Figuren statt Menschen.
 | Sicherungen auf dem Server | `/opt/meet/backups/` |
 | nginx auf dem Server | `/etc/nginx/sites-available/meet-tnickel-ki.conf` (die Seite) und `/etc/nginx/conf.d/meet-limits.conf` (die Begrenzungen) |
 | Zertifikat auf dem Server | `/etc/letsencrypt/live/meet.tnickel-ki.de/`, Kopie für den Relay-Dienst in `/etc/livekit/certs/` |
+| Prüfdateien von Let's Encrypt auf dem Server | `/var/www/letsencrypt/.well-known/acme-challenge/` (legt certbot beim Holen und Verlängern an und entfernt wieder) |
 | Dienste-Übersicht des Servers | `doc/SERVER_DIENSTE.md` im Homepage-Projekt |
 
 ## Kurz erklärt: wie das Ganze funktioniert
@@ -71,7 +77,7 @@ es deutlich weniger, weil jeder nur die Bildgröße bekommt, die in seine Kachel
 | Seiten und Schnittstelle | Browser → nginx (443) → Meet-Backend (3005) | Einstiegsseite, Anmeldung, Meeting anlegen, Beitritt |
 | Signalisierung | Browser → nginx (443, Pfad `/rtc`) → LiveKit (7880) | Verbindung aushandeln: wer ist da, welche Verfahren, welche Adressen |
 | Ton und Bild | Browser ↔ LiveKit direkt: 7882 (UDP) oder 7881 (TCP) | die eigentlichen Ströme |
-| Notweg (Relay) | Browser ↔ LiveKit direkt: 3478 oder 5349 | nur in strengen Netzen, die 7881 und 7882 blockieren |
+| Notweg (Relay) | Browser ↔ LiveKit direkt: 3478 (UDP) | nur in strengen Netzen, die 7881 und 7882 blockieren. Die verschlüsselte Variante des Relays wirkt auf diesem Server nicht, siehe [Schritt 5](#5-zertifikat-hook) |
 
 Das Meet-Backend ist die Schaltzentrale. Es ist das Einzige, das einen LiveKit-Raum
 anlegen darf. Beim Beitritt prüft es Zeitraum und Platz und stellt dann ein kurzes
@@ -127,8 +133,8 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 247 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt, rund 6 Minuten
+npm test            # 296 Tests von Backend und Browser-Logik, wenige Sekunden
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (280 Prüfungen), rund 8 Minuten
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
 
@@ -141,20 +147,29 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 - Für jede Person öffnet der Test ein eigenes unsichtbares Chrome-Fenster und bedient die
   Seite wie ein Mensch: klicken, tippen, Fenstergröße ändern.
 - Kamera, Mikrofon und Bildschirm sind Kunstbilder: ein gezeichnetes Kamerabild, ein
-  stummer Ton, eine Folie als geteilter Bildschirm. Die echten Geräte deines Rechners
-  werden nie angesprochen, und es bleibt stumm.
+  Ton, der auf Wunsch anschlägt (für die Mikrofon-Anzeige), eine Folie als geteilter
+  Bildschirm. Die echten Geräte deines Rechners werden nie angesprochen, und es bleibt
+  stumm.
+- Tasten kommen als echte Tastendrücke an der Seite an, auch mit Strg und Umschalt.
+- Die Zwischenablage und das Vollbild sind im Test nachgebildet: Der Test soll nichts in
+  deiner Zwischenablage überschreiben, und der fensterlose Test-Browser zeigt kein
+  echtes Vollbild (er verweigert es). Geprüft ist bei beidem der Ablauf in der Seite.
 - Geprüft wird an dem, was herauskommt: an dem Bild, das die andere Seite empfängt, am
   Ton, an der Liste auf dem Meeting-Server, am Protokoll, an den Maßen auf dem Bildschirm.
 
 | Gruppe | prüft unter anderem |
 |---|---|
 | Einstiegsseite | Zahl eintippen und einfügen, jede Ablehnung mit ihrer Erklärung, die Adressen |
-| Meeting-Raum | Ton und Bild in beide Richtungen, Mikrofon und Kamera aus und an, Bildschirm teilen (beenden per Schaltfläche und über die Browser-Leiste), Chat, Verlassen, Wiederkommen, Seite neu laden |
-| Geräte und Hintergrund | Gerätefenster, verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? |
+| Meeting-Raum | Ton und Bild in beide Richtungen, Mikrofon und Kamera aus und an, Bildschirm teilen mit Ton (beenden per Schaltfläche und über die Browser-Leiste), Vollbild des geteilten Bilds, Chat, Tastaturkürzel, die Rückfrage vor dem Verlassen, den Hinweis wenn man allein im Raum ist, Wiederkommen, Seite neu laden. Dazu am Bildschirm ausgerechnet, ob weiße Schrift auf den Schaltflächen lesbar ist (mindestens 4,5 : 1) |
+| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? |
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
-| Verwaltung | Anmeldung, anlegen, Link, Belegung, beenden, abmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
-| Anordnung am Bildschirm | 1 bis 5 Personen in elf Fenstergrößen vom Handy bis zum großen Bildschirm, ohne und mit geteiltem Bildschirm: nichts ragt über die Bühne |
+| Verwaltung | Anmeldung, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
+| Anordnung am Bildschirm | 1 bis 5 Personen in elf Fenstergrößen vom Handy bis zum großen Bildschirm, ohne und mit geteiltem Bildschirm: nichts ragt über die Bühne. Dazu das Handy hochkant und quer, allein im Raum |
+
+Kommt im Browser eine Meldung an, steht im Lauf-Ordner (siehe unten) in
+`meldungen-im-browser.json` auch, in welcher Gruppe und zu welcher Uhrzeit sie
+auftrat.
 
 Am Ende steht `ALLES BESTANDEN: n von n Prüfungen`. Sonst `FEHLGESCHLAGEN`, und darunter
 der Ordner mit den Protokollen des Laufs: `server.log`, `livekit.log` und, wenn im
@@ -182,16 +197,32 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
    ist der Zeitraum von jetzt (auf die Minute gerundet) bis in einer Stunde, das Meeting
    läuft dann sofort.
 3. „Meeting anlegen" drücken. Darunter erscheint das Ergebnis: die Zahl, der Zeitraum
-   und der Link. „Link kopieren" legt den Link in die Zwischenablage.
+   und der Link. „Meeting öffnen" öffnet die Einstiegsseite des Meetings in einem neuen
+   Tab: Dort gibst du deinen Namen ein und trittst bei, die Verwaltung bleibt offen. Die
+   Adresse darüber ist ebenfalls ein Link dorthin. „Link kopieren" legt den Link in die
+   Zwischenablage, ihn schickst du den anderen.
 4. Rechts unter „Alle Meetings" steht die Liste mit Status (läuft, geplant, beendet),
-   Teilnehmerzahl und der Schaltfläche „Beenden". Neben der Zahl jedes laufenden oder
-   geplanten Meetings sitzt ein Kopier-Symbol: Es legt den Link in die Zwischenablage,
-   auch noch nach Tagen, wenn du nachträglich jemanden einlädst.
+   Teilnehmerzahl und den Schaltflächen „Zeitraum" und „Beenden". Bei jedem laufenden
+   oder geplanten Meeting ist die Zahl ein Link: Ein Klick darauf öffnet das Meeting,
+   wie „Meeting öffnen". Daneben sitzt ein Kopier-Symbol: Es legt den Link in die
+   Zwischenablage, auch noch nach Tagen, wenn du nachträglich jemanden einlädst. Bei
+   einem beendeten Meeting steht die Zahl als Text, ohne Link.
 
 ![Verwaltung mit angelegtem Meeting](bilder/verwaltung.png)
 
 - Der Titel ist nur in der Verwaltung sichtbar, Gäste sehen ihn nie.
 - Wie Datum und Uhrzeit im Formular aussehen, bestimmt die Spracheinstellung des Browsers.
+- **Zeitraum ändern** („Zeitraum" in der Zeile): ein Fenster zeigt „Von" und „Bis".
+  - Ein laufendes Meeting lässt sich verlängern oder früher enden; sein Anfang steht
+    fest, denn die Leute sitzen schon drin.
+  - Ein geplantes lässt sich frei verlegen.
+  - Ein abgelaufenes lässt sich mit einem neuen Zeitraum wieder öffnen.
+  - Die Personen im Raum sehen ein neues Ende sofort in der Kopfzeile, ohne etwas zu tun.
+  - Was du mit „Beenden" beendet hast, bleibt beendet: Dort gibt es keine Schaltfläche
+    mehr.
+- **Beendete ausblenden** (Häkchen über der Liste, standardmäßig an): Beendete Meetings
+  stehen nicht mehr in der Liste. Häkchen herausnehmen, um sie zu sehen. Nach 30 Tagen
+  verschwinden sie ganz.
 - **Dreimal falsch angemeldet, muss kurz gewartet werden:** 30 Sekunden, und jeder
   weitere Fehler verdoppelt die Wartezeit (1, 2, 4, 8, höchstens 15 Minuten). Die
   Schaltfläche zeigt die Zeit an und ist bis dahin gesperrt. Das schützt davor, dass
@@ -233,24 +264,44 @@ Anfang steht dort, wann das Meeting beginnt; nach dem Ende „Dieses Meeting ist
 Oben stehen die Meeting-Zahl, wann das Meeting endet („14:00 Uhr · noch 59 min"), wie gut
 deine eigene Verbindung ist (siehe [Verbindungsanzeige](#verbindungsanzeige)) und wie
 viele Personen drin sind. In den letzten fünf Minuten färbt sich die Restzeit. Dein
-eigenes Bild siehst du gespiegelt wie im Badezimmer, die anderen sehen es richtig herum.
-In Fenstern unter 960 Pixel Breite zeigen die Schaltflächen nur ihr Symbol; Daraufzeigen
-mit der Maus nennt den Namen.
+eigenes Bild siehst du gespiegelt wie im Badezimmer, die anderen sehen es richtig herum;
+an deiner Kachel steht deshalb das Schild „Du". In Fenstern unter 960 Pixel Breite zeigen
+die Schaltflächen nur ihr Symbol; Daraufzeigen mit der Maus nennt den Namen.
 
 | Schaltfläche | Wirkung |
 |---|---|
 | **Mikrofon** | schaltet das Mikrofon ein und aus. Aus erkennt man an Rot und „Mikrofon aus" |
 | **Kamera** | schaltet die Kamera ein und aus. Aus erkennt man an Rot und „Kamera aus" |
 | **Hintergrund** | wählt, was hinter dir zu sehen ist: Weichzeichner, Hintergrundbild oder eigenes Bild. Hervorgehoben, solange ein Hintergrund aktiv ist |
-| **Bildschirm teilen** | der Browser fragt, welches Fenster, welcher Tab oder welcher Bildschirm geteilt wird. Danach heißt die Schaltfläche „Teilen beenden". Beenden geht auch über die Leiste des Browsers. Der Ton des geteilten Tabs oder Bildschirms wird nicht mit übertragen |
+| **Bildschirm teilen** | der Browser fragt, welches Fenster, welcher Tab oder welcher Bildschirm geteilt wird, und ob der Ton mitgeht („Auch Systemaudio teilen" oder „Tab-Audio teilen", je nach Browser). Ton ist nötig, wenn andere ein Video oder einen Anruf hören sollen. Danach heißt die Schaltfläche „Teilen beenden". Beenden geht auch über die Leiste des Browsers. **Vollbild:** die Schaltfläche oben rechts im geteilten Bild oder ein Doppelklick aufs Bild. Esc oder dieselbe Schaltfläche beendet das Vollbild |
 | **Chat** | Textnachrichten an alle im Meeting. Bei geschlossenem Chat zeigt ein Zähler an der Schaltfläche neue Nachrichten |
-| **Geräte** | Kamera, Mikrofon oder Lautsprecher wechseln, sofort wirksam. Fehhlt die Auswahl des Lautsprechers, kann der Browser das nicht |
-| **Verlassen** | beendet die Teilnahme und kehrt zur Einstiegsseite zurück |
+| **Geräte** | Kamera, Mikrofon oder Lautsprecher wechseln, sofort wirksam. Darunter zeigt ein Balkenfeld, ob das Mikrofon gerade etwas aufnimmt („Das Mikrofon nimmt etwas auf" oder „ist still"); ist es aus, steht das da und „Einschalten" schaltet es an. Fehlt die Auswahl des Lautsprechers, kann der Browser das nicht |
+| **Verlassen** | fragt zuerst nach („Meeting verlassen?"). „Bleiben" oder Esc schließt die Frage, „Verlassen" kehrt zur Einstiegsseite zurück. So wirft kein versehentlicher Tipp aus dem Meeting |
 
 ![Chat im Meeting](bilder/meeting-chat.png)
 
 Der Chat geht immer an alle. Nachrichten werden nirgends gespeichert und sind weg, sobald
 du das Meeting verlässt.
+
+**Allein im Raum:** Bis jemand dazukommt, steht unter dem Bild „Du bist noch allein im
+Raum. Andere treten mit diesem Link bei:". „Link kopieren" legt den Einladungslink in die
+Zwischenablage, ebenso ein Klick auf die Meeting-Zahl oben. Kann der Browser nicht
+kopieren, steht der Link im Hinweis zum Abschreiben.
+
+**Tastaturkürzel** gibt es nur am Computer, nicht am Handy:
+
+| Tasten | Wirkung |
+|---|---|
+| Strg + D | Mikrofon ein und aus |
+| Strg + E | Kamera ein und aus |
+| Strg + Umschalt + B | Bildschirm teilen und beenden |
+| Strg + Umschalt + C | Chat öffnen und schließen |
+| Strg + Umschalt + F | geteilten Bildschirm im Vollbild und zurück |
+| Strg + Umschalt + V | Meeting verlassen (mit der Rückfrage) |
+| ? (Umschalt und /) | diese Übersicht öffnen und schließen. Sie steht auch im Gerätefenster |
+
+Am Mac steht ⌘ statt Strg. Die Hinweise beim Daraufzeigen nennen das Kürzel mit. Während
+du im Chat schreibst, gilt nur das Kürzel des Chats; ist ein Fenster offen, gilt keines.
 
 ### Verbindungsanzeige
 
@@ -353,7 +404,11 @@ ohne und mit geteiltem Bildschirm.
 - Einstieg und Anmeldung passen im Querformat (Fenster bis 540 Pixel hoch) ohne Blättern
   auf den Bildschirm, auch mit einem Hinweis wie „Kein Meeting mit dieser Zahl gefunden."
 - Die Schaltflächen (Leiste, Schließen-Kreuze, „Beenden" in der Verwaltung) sind am Handy
-  mindestens 44 Pixel groß, genug für einen Daumen.
+  mindestens 44 Pixel groß, genug für einen Daumen. Ebenso die Meeting-Zahl oben und
+  „Link kopieren", wenn man allein im Raum ist.
+- Bist du allein im Raum, steht der Hinweis mit „Link kopieren" als Leiste zwischen Bild
+  und Bedienung; im Querformat bleibt sie flach.
+- Tastaturkürzel gibt es am Handy nicht, und die Hinweise beim Daraufzeigen nennen keine.
 - Der Hinweis bei gesperrter Kamera oder Mikrofon steht am Handy über mehrere Zeilen, die
   Schaltfläche darunter.
 - Fehlt „Bildschirm teilen", kann dieser Browser keinen Bildschirm freigeben.
@@ -403,6 +458,8 @@ haben damit keine Arbeit.
 | Seite neu geladen | gleichbedeutend mit Verlassen; mit „Teilnehmen" wieder einsteigen |
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
+| Vollbild des geteilten Bilds verweigert der Browser | kurzer Hinweis „Vollbild ist hier nicht möglich", verschwindet nach fünf Sekunden von selbst |
+| Die Verwaltung verlängert das Meeting, während du drin sitzt | die Restzeit in der Kopfzeile springt auf das neue Ende. Du musst nichts tun |
 
 Nach einem Neustart des Meeting-Servers waren im Test nach rund 8 Sekunden alle wieder
 mit Bild und Ton drin. Was jemand währenddessen sagt, geht für die anderen verloren: im
@@ -430,7 +487,8 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Dauer eines Meetings | 5 Minuten bis 24 Stunden | `server/config.js` (`limits`) |
 | Vor dem Anfang | kein Beitritt, die Meldung nennt den Anfang | – |
 | Nach dem Ende | kein Beitritt, alle werden getrennt (der Server prüft jede Sekunde) | – |
-| Nach „Beenden" in der Verwaltung | bleibt beendet | – |
+| Nach „Beenden" in der Verwaltung | bleibt beendet, auch gegen „Zeitraum ändern" | – |
+| Zeitraum ändern | laufend: nur verlängern oder früher enden; geplant und abgelaufen: frei verlegen, mit denselben Grenzen wie beim Anlegen | `server/meetings.js` (`validateWindowChange`) |
 | Geplante und laufende Meetings zusammen | höchstens 50 | `server/config.js` (`limits`) |
 | Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert | – |
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
@@ -455,8 +513,9 @@ schneller.
 Alles liegt in `/opt/meet` und läuft über Docker Compose in zwei Containern: `livekit`
 (Ton und Bild) und `app` (das Meet-Backend). nginx bleibt, wie es ist, und bekommt nur
 zwei eigene Dateien dazu: die Seite und die Begrenzungen. Die Reihenfolge ist wichtig:
-Erst DNS und Zertifikat, dann Dateien, dann nginx, zum Schluss starten. Insgesamt rund
-20 Minuten, zzgl. Wartezeit auf DNS.
+Erst DNS, dann eine Übergangs-Seite in nginx und das Zertifikat, dann die Dateien, dann
+die richtige Seite, zum Schluss starten. Insgesamt rund 20 Minuten, zzgl. Wartezeit auf
+DNS.
 
 Auf dem Server arbeitest du als root (`sudo -i`). Adresse, Benutzername und Schlüssel
 für den Serverzugang stehen in `deploy.ps1` des Homepage-Projekts; unten heißen sie
@@ -490,10 +549,13 @@ Servers, die ufw-Regeln gelten also ganz normal (Docker umgeht sie hier nicht).
 ufw allow 7881/tcp   # Ton und Bild über TCP
 ufw allow 7882/udp   # Ton und Bild über UDP
 ufw allow 3478/udp   # Relay für strenge Netze
-ufw allow 3478/tcp
-ufw allow 5349/tcp   # Relay über TLS
+ufw allow 5349/tcp   # Relay über TLS (wirkt bislang nicht, siehe Schritt 5)
 ufw status
 ```
+
+3478 braucht nur die UDP-Regel: Der Relay-Dienst lauscht dort nicht über TCP, eine
+Verbindung wird abgewiesen (gemessen am 13.12.2026). Relay über TCP meint LiveKit
+verschlüsselt, dazu Schritt 5.
 
 Die Firewall muss außerdem alles andere draußen halten, vor allem zwei Ports, die nur der
 eigene Server braucht: **7880** (die Verwaltungsschnittstelle von LiveKit) und **3005**
@@ -519,15 +581,66 @@ localhost.
 
 ### 3. Zertifikat
 
-Ein Zertifikat für beide Adressen gemeinsam, so wie beim AktienAnalysator:
+Ein Zertifikat für beide Adressen gemeinsam, so wie beim AktienAnalysator. Let's Encrypt
+prüft, ob es unter jeder der beiden Adressen über Port 80 eine Datei vom Server abrufen
+kann. Die richtige Seite braucht das Zertifikat aber schon und leitet Port 80 auf HTTPS
+weiter. Deshalb zuerst eine Übergangs-Seite, die nur Port 80 bedient; Schritt 6 ersetzt
+sie durch die richtige. Deren Block für Port 80 ist derselbe geblieben, die Regel für die
+Prüfdateien gilt also auch später bei jeder Verlängerung.
+
+Übergangs-Seite anlegen, `nano /etc/nginx/sites-available/meet-tnickel-ki.conf`:
 
 ```
-certbot certonly --nginx -d meet.tnickel-ki.de -d turn.meet.tnickel-ki.de
+server {
+    listen 80;
+    listen [::]:80;
+    server_name meet.tnickel-ki.de turn.meet.tnickel-ki.de;
+
+    # Prüfdateien von Let's Encrypt, beim Holen und bei jeder Verlängerung
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 https://meet.tnickel-ki.de$request_uri;
+    }
+}
+```
+
+Verzeichnis für die Prüfdateien anlegen, die Seite freischalten, nginx neu laden:
+
+```
+mkdir -p /var/www/letsencrypt
+ln -s /etc/nginx/sites-available/meet-tnickel-ki.conf /etc/nginx/sites-enabled/
+nginx -t && systemctl reload nginx
+```
+
+Meldet `nginx -t` einen Fehler, Verlinkung und Datei wieder entfernen:
+`rm /etc/nginx/sites-enabled/meet-tnickel-ki.conf /etc/nginx/sites-available/meet-tnickel-ki.conf`.
+
+Jetzt das Zertifikat. `-w` ist das Verzeichnis, in das certbot die Prüfdateien legt:
+
+```
+certbot certonly --webroot -w /var/www/letsencrypt -d meet.tnickel-ki.de -d turn.meet.tnickel-ki.de
 ```
 
 Prüfen: `ls /etc/letsencrypt/live/meet.tnickel-ki.de/` zeigt unter anderem
 `fullchain.pem` und `privkey.pem`. Bricht certbot mit „DNS problem" ab, kennt die
 Adresse noch nicht jeder: einige Minuten warten und wiederholen.
+
+**Warum `--webroot` und nicht `--nginx` wie bei den anderen Seiten?** Mit `--nginx`
+schreibt certbot für die Prüfung vorübergehend alle nginx-Konfigurationsdateien des
+Servers um und lädt nginx neu. Auf einem Server mit vielen Seiten ist das ein Eingriff in
+fremde Dateien. Beim Einrichten von Meet schlug die Prüfung auf diese Weise genau einmal
+fehl: Die erste Anfrage von Let's Encrypt kam in der Sekunde, in der nginx noch auf die
+umgeschriebene Konfiguration umschaltete. Mit `--webroot` legt certbot nur eine Datei in
+das Verzeichnis ab und löscht sie nach der Prüfung; nginx bleibt unverändert.
+
+Der Name `turn.meet.tnickel-ki.de` gehört in den Block für Port 80 (in der
+Übergangs-Seite und in `deploy/nginx-meet.conf`): Let's Encrypt ruft die Prüfdatei für
+jeden Namen unter diesem Namen ab. Ob die Verlängerung klappt, prüft
+`certbot renew --dry-run` in Schritt 8.
 
 ### 4. Meet ablegen
 
@@ -545,11 +658,14 @@ Dann auf dem Server:
 
 ```
 mkdir -p /opt/meet
-tar -xzf /tmp/meet.tar.gz -C /opt/meet && rm /tmp/meet.tar.gz
+tar -xzf /tmp/meet.tar.gz -C /opt/meet --no-same-owner && rm /tmp/meet.tar.gz
 cd /opt/meet
 cp deploy/.env.server.example .env && chmod 600 .env
 nano .env
 ```
+
+`--no-same-owner` sorgt dafür, dass die Dateien root gehören. Im Archiv von Windows
+steht sonst ein Benutzerkennzeichen, das es auf dem Server nicht gibt.
 
 Die Werte für `.env`:
 
@@ -560,10 +676,17 @@ Die Werte für `.env`:
 | `LIVEKIT_API_SECRET` | `openssl rand -hex 32` |
 | `LIVEKIT_KEYS` | dasselbe Paar noch einmal, im Format `<API-Key>: <API-Secret>` (Doppelpunkt und Leerzeichen) |
 | `SESSION_SECRET` | `openssl rand -hex 48` |
-| `ADMIN_PASSWORD_HASH` | kommt von `npm run hash-password` (lokal im Projektordner) |
+| `ADMIN_PASSWORD_HASH` | kommt von `npm run hash-password` (lokal im Projektordner), mitsamt den einfachen Anführungszeichen, die das Skript mit ausgibt |
 
 `npm run hash-password` fragt nach dem Passwort und einer Wiederholung (mindestens 12
 Zeichen) und gibt die fertige Zeile aus.
+
+**Die einfachen Anführungszeichen um den Hash gehören dazu.** Der Hash enthält `$`
+(`scrypt$…$…`), und Docker Compose wertet in `.env` alles nach einem `$` als Namen einer
+Variablen und ersetzt es durch leer. Ohne die Anführungszeichen käme bei der Anwendung
+ein Rest an, mit dem keine Anmeldung gelingt. Seit dem 13.12.2026 verweigert die Anwendung
+darum den Start, wenn der Hash nicht die Form `scrypt$N$r$p$salz$hash` hat. Beim Einrichten
+am Server ist genau das passiert.
 
 Noch auf dem Server prüfen: Zeigt `ip addr` die öffentliche Adresse des Servers direkt
 an einer Netzwerkkarte, passt `livekit/prod.yaml` so. Zeigt sie nur private Adressen
@@ -577,7 +700,7 @@ Dafür sorgt das Skript `deploy/livekit-certs.sh`, das certbot nach jeder Verlä
 aufruft. Die erste Kopie legst du einmal von Hand an:
 
 ```
-mkdir -p /etc/livekit/certs
+install -d -m 0750 /etc/livekit/certs
 install -m 0755 /opt/meet/deploy/livekit-certs.sh /etc/letsencrypt/renewal-hooks/deploy/livekit-certs.sh
 install -m 0640 /etc/letsencrypt/live/meet.tnickel-ki.de/fullchain.pem /etc/livekit/certs/fullchain.pem
 install -m 0640 /etc/letsencrypt/live/meet.tnickel-ki.de/privkey.pem /etc/livekit/certs/privkey.pem
@@ -586,25 +709,46 @@ install -m 0640 /etc/letsencrypt/live/meet.tnickel-ki.de/privkey.pem /etc/liveki
 Prüfen: `ls -l /etc/livekit/certs` zeigt beide Dateien. Den Hook selbst testest du in
 Schritt 8.
 
+**Grenze, gemessen am 13.12.2026: Der Relay-Dienst über TLS wirkt auf diesem Server
+nicht.** LiveKit (Version 1.14.0) nennt seinen Browsern für den verschlüsselten Relay
+fest `turns:<Name>:443`, egal welcher Port bei `tls_port` steht (so steht es im Quelltext,
+`pkg/service/roommanager.go`). Port 443 gehört aber nginx, für alle Seiten. Der Browser
+findet dort nginx statt des Relay-Dienstes; der eingerichtete Port 5349 wird nirgends
+genannt. Was wirkt, von außen gemessen: der direkte Weg über 7882 (UDP) und 7881 (TCP)
+und der Relay über 3478 (UDP). Zwei Auswege stehen offen:
+
+- Den verschlüsselten Relay ausbauen. Dann entfallen Port 5349, der Name
+  `turn.meet.tnickel-ki.de`, die Zertifikats-Kopie und dieser Hook.
+- nginx auf 443 vorschalten, sodass es Verbindungen für `turn.…` an den Relay-Dienst
+  weiterreicht. Das ändert Port 443 für alle Seiten des Servers und ist eine Entscheidung
+  für sich.
+
 ### 6. nginx einbinden
 
 Zwei Dateien, beide gehören Meet allein; `deploy.ps1` des Homepage-Projekts überschreibt
 sie nicht. Die Begrenzungen müssen im `http`-Block von nginx stehen, bei Debian und
 Ubuntu ist dafür der Ordner `/etc/nginx/conf.d/` vorgesehen. Die Seite kommt wie die
-anderen nach `sites-available`.
+anderen nach `sites-available`. Sie ersetzt die Übergangs-Seite aus Schritt 3; deren
+Verlinkung bleibt bestehen, und der Block für Port 80 ist derselbe geblieben.
+
+Vorher die Übergangs-Seite aufheben, dann die beiden Dateien kopieren und nginx neu
+laden:
 
 ```
+cp /etc/nginx/sites-available/meet-tnickel-ki.conf /tmp/meet-uebergang.conf
 cp /opt/meet/deploy/nginx-meet-limits.conf /etc/nginx/conf.d/meet-limits.conf
 cp /opt/meet/deploy/nginx-meet.conf /etc/nginx/sites-available/meet-tnickel-ki.conf
-ln -s /etc/nginx/sites-available/meet-tnickel-ki.conf /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
 ```
 
-Meldet `nginx -t` einen Fehler, alle drei Zeilen wieder zurücknehmen. Sonst hängt
-nginx auch beim nächsten Neuladen durch ein anderes Projekt daran:
+Meldet `nginx -t` einen Fehler, nginx hängt sonst auch beim nächsten Neuladen durch ein
+anderes Projekt daran. Die Übergangs-Seite zurückholen und die Begrenzungen entfernen,
+dann ist der Zustand von vor diesem Schritt wiederhergestellt:
 
 ```
-rm /etc/nginx/sites-enabled/meet-tnickel-ki.conf /etc/nginx/sites-available/meet-tnickel-ki.conf /etc/nginx/conf.d/meet-limits.conf
+cp /tmp/meet-uebergang.conf /etc/nginx/sites-available/meet-tnickel-ki.conf
+rm /etc/nginx/conf.d/meet-limits.conf
+nginx -t
 ```
 
 ### 7. Starten
@@ -631,7 +775,22 @@ dass Meet antwortet.
 | Mit dem Handy über Mobilfunk beitreten (nicht im heimischen WLAN) | Bild und Ton kommen an. Das zeigt, dass 7881 und 7882 wirklich von außen offen sind |
 | Von einem anderen Rechner aus, wie in [Schritt 2](#2-firewall): `Test-NetConnection meet.tnickel-ki.de -Port 7880`, danach `-Port 3005` | beides `TcpTestSucceeded : False`. Bei `-Port 7881` steht `True` |
 | In der Verwaltung dreimal falsch anmelden | ab dem dritten Fehler zeigt die Schaltfläche „Noch 30 s warten", und im Protokoll von `app` steht „Anmeldung für diese Adresse pausiert". Danach mit dem richtigen Passwort anmelden |
-| `ufw status` | die fünf neuen Regeln stehen dabei |
+| In der Verwaltung ein laufendes Meeting verlängern („Zeitraum") | bei einer Person, die drin sitzt, springt die Restzeit in der Kopfzeile auf das neue Ende |
+| Sechs Anmeldungen innerhalb weniger Sekunden, etwa per Skript | nginx weist die überzähligen mit 429 ab, bevor die Anwendung sie zählt. Wer hektisch rät, scheitert an beiden Begrenzungen |
+| `certbot renew --dry-run` | für `meet.tnickel-ki.de` steht „success" am Ende. Das prüft die spätere Verlängerung an allen Namen, ohne etwas zu ändern (certbot rechnet dort mit einer Test-Umgebung). In einem Terminal gestartet beginnt er sofort; ohne Terminal (Skript, ferngesteuert) hängt `--no-random-sleep-on-renew` daran, sonst wartet certbot erst eine zufällige Zeit ab |
+| `ufw status` | die vier neuen Regeln stehen dabei |
+
+Am 13.12.2026 ist diese Liste abgearbeitet, soweit es ohne echte Geräte geht, von einem
+anderen Rechner aus: Container, Protokolle, Zustandsprüfung, Ports (443, 7881 und 5349
+erreichbar; 7880 und 3005 unter allen Namen und über die nackte Adresse draußen), Hook,
+Probe-Verlängerung, Firewall. Die Anmeldung ist über die echte Adresse geprüft, samt
+Wartezeit nach drei Fehlversuchen und der gröberen Begrenzung durch nginx. Und Ton und
+Bild: Zwei unsichtbare Browser mit Kunstbild traten über das Internet bei und sahen
+sich gegenseitig. Gemessen wurde der Weg, den der Browser dafür wählte, einmal erzwungen
+je Richtung: IPv4 über UDP (7882), IPv4 über TCP (7881), IPv6 über UDP und der Relay über
+UDP (3478). Alle vier trugen Bild und Ton. Nicht am Server geprüft sind die drei Zeilen,
+die echte Geräte oder Hände brauchen: anmelden im Browser, Beitritt mit dem Handy über
+Mobilfunk, Verlängern während eines laufenden Meetings.
 
 Den Hook testest du, indem du die Zertifikats-Kopie entfernst und ihn von Hand aufrufst.
 Er legt die Kopie neu an und startet LiveKit einmal neu, also vor dem ersten echten
@@ -657,7 +816,7 @@ Tabelle:
 | 3005 | Meet-Backend | Docker (`meet-app`) | `meet.tnickel-ki.de` | Projekt `Meet`: `docker-compose.yml`, Anleitung `doc/ANLEITUNG.md` |
 | 7880 | LiveKit-Signalisierung | Docker (`livekit`) | `meet.tnickel-ki.de/rtc` über nginx | Projekt `Meet`: `livekit/prod.yaml` |
 | 7881, 7882 | LiveKit: Ton und Bild | Docker (`livekit`) | **direkt (ufw)** | Projekt `Meet`: `doc/ANLEITUNG.md` |
-| 3478, 5349 | LiveKit-Relay (TURN) | Docker (`livekit`) | **direkt (ufw)** | Projekt `Meet`: `doc/ANLEITUNG.md` |
+| 3478/udp, 5349/tcp | LiveKit-Relay (TURN) | Docker (`livekit`) | **direkt (ufw)** | Projekt `Meet`: `doc/ANLEITUNG.md` |
 ```
 
 Und als eigener Abschnitt:
@@ -673,7 +832,7 @@ Und als eigener Abschnitt:
 ```
 
 Der Satz „Von außen erreichbar sind nur 22, 80 und 443 (ufw)" stimmt danach nicht mehr.
-Ergänzen um: „sowie für Meet 7881/tcp, 7882/udp, 3478, 5349/tcp".
+Ergänzen um: „sowie für Meet 7881/tcp, 7882/udp, 3478/udp, 5349/tcp".
 
 ## Im Betrieb
 
@@ -728,7 +887,18 @@ Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
   Angriffs aus dem Protokoll drängen. Echte Fehler (`FEHLER`) sind nie betroffen.
 
 Das Protokoll von LiveKit (`docker compose logs livekit`) hat ein anderes Format und
-ist nur nötig, wenn Ton und Bild nicht ankommen.
+ist nur nötig, wenn Ton und Bild nicht ankommen. Drei Arten von Zeilen dort sind für
+sich genommen kein Grund zum Handeln:
+
+- `UDP receive buffer is too small for a production set-up` steht bei jedem Start von
+  LiveKit. Der Server hat kleinere UDP-Puffer, als LiveKit für große Besprechungen
+  empfiehlt. Ob die Größe für fünf Personen ausreicht, ist nicht gemessen; merken würde
+  man es an Paketverlust in der Verbindungsanzeige.
+- `TLS handshake failed: tls: first record does not look like a TLS handshake` und
+  Ähnliches am Relay-Port 5349 kommen von Scan-Programmen aus dem Internet, die offene
+  Ports mit falschem Protokoll abfragen.
+- `Starting TURN server` und `starting LiveKit server` stehen nach jedem Neustart, etwa
+  wenn der Hook nach einer Zertifikats-Verlängerung LiveKit neu startet.
 
 ### Update einspielen
 
@@ -737,7 +907,7 @@ ist nur nötig, wenn Ton und Bild nicht ankommen.
 2. Auf dem Server:
 
    ```
-   tar -xzf /tmp/meet.tar.gz -C /opt/meet && rm /tmp/meet.tar.gz
+   tar -xzf /tmp/meet.tar.gz -C /opt/meet --no-same-owner && rm /tmp/meet.tar.gz
    cd /opt/meet && docker compose up -d --build
    ```
 
@@ -753,9 +923,14 @@ neue Version einmal komplett durchgespielt.
 ### Passwort der Verwaltung ändern
 
 1. Lokal `npm run hash-password` aufrufen, das neue Passwort zweimal eingeben.
-2. Auf dem Server in `/opt/meet/.env` die Zeile `ADMIN_PASSWORD_HASH=` durch die neue
-   ersetzen.
+2. Auf dem Server in `/opt/meet/.env` die Zeile `ADMIN_PASSWORD_HASH=…` durch die neue
+   ersetzen, mitsamt den einfachen Anführungszeichen (siehe Schritt 4).
 3. `docker compose up -d`.
+
+Das Rechnen des Hashes braucht rund 0,3 Sekunden und kurz 128 MiB Speicher, die
+Anmeldung selbst dauert dadurch spürbar einen Augenblick. Der Container hat dafür kein
+Speicherlimit (`docker-compose.yml`), und es dürfen nie mehr als zwei Anmeldungen zugleich
+gerechnet werden.
 
 Wer schon angemeldet ist, bleibt es, bis seine Anmeldung abläuft (höchstens 8 Stunden).
 Soll sofort jeder abgemeldet sein, zusätzlich `SESSION_SECRET` neu setzen.
@@ -813,9 +988,11 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | Die Verbindungsanzeige ist orange oder rot | die Leitung dieses Teilnehmers zum Server ist schlecht (siehe [Verbindungsanzeige](#verbindungsanzeige)). Meist hilft ein anderer Platz oder ein anderer Weg ins Internet; zeigt sie bei *allen* Rot, eher der Server oder seine Anbindung: LiveKit-Protokoll ansehen |
 | Bei jemandem steht „Verbindung unterbrochen…" | das Netz dieser Person oder der Meeting-Server war weg. Findet sich die Verbindung in rund einer Minute nicht von selbst, „Erneut beitreten" drücken |
 | Bild friert ein oder ruckelt | meist das Netz eines Beteiligten. Hängt es bei allen, LiveKit-Protokoll ansehen und prüfen, ob 7882/udp und 7881/tcp offen sind (`ufw status`) |
-| Niemand kommt aus einem Firmennetzwerk rein | dort sind 7881 und 7882 blockiert, der Relay-Dienst muss einspringen: Zertifikat in `/etc/livekit/certs` vorhanden, 3478 und 5349 offen, LiveKit-Protokoll auf `permission denied` prüfen |
+| Niemand kommt aus einem strengen Netzwerk (etwa einer Firma) rein | dort sind 7881 und 7882 blockiert. Dann bleibt der Relay über 3478 (UDP); ist auch UDP zu, der direkte Weg über TCP 7881. Der Relay über TLS hilft nicht, er ist auf diesem Server wirkungslos (Schritt 5). Prüfen: `ufw status` zeigt 7881, 7882 und 3478, und im LiveKit-Protokoll steht `Starting TURN server` |
 | Meeting endet zum Zeitpunkt nicht | das Backend läuft nicht oder hat keinen Kontakt zu LiveKit: `docker compose ps` und Protokoll von `app` |
 | Im Protokoll von `app` steht eine Meldung zu `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` oder `LIVEKIT_API_KEY` | `.env` unvollständig. Das Backend startet dann absichtlich nicht |
+| `app` startet nicht, im Protokoll steht „Meet kann nicht starten" und „ADMIN_PASSWORD_HASH hat nicht die Form …" | der Hash in `.env` ist beschädigt. Meist fehlen die einfachen Anführungszeichen um ihn, und Docker Compose hat alles nach einem `$` ersetzt (Schritt 4). Die Zeile neu aus `npm run hash-password` übernehmen, dann `docker compose up -d` |
+| Beim Start warnt Docker Compose: „The ‚…' variable is not set" | ein Wert in `.env` enthält `$`, und Compose hält den Rest für eine Variable. Steht im Hash, sind die Anführungszeichen weg; bei einem andern Wert diesen in einfache Anführungszeichen setzen |
 | Port schon belegt | `ss -ltnp` ausführen und die Zeilen mit `7880`, `7881`, `7882` oder `3005` suchen; die letzte Spalte nennt das Programm |
 | `app` startet nach einem Update immer wieder neu | Protokoll von `app` lesen (`docker compose logs --tail=50 app`); meist fehlt ein Wert in `.env` |
 | `app` steht auf „(unhealthy)", die Seite geht aber | Meet antwortet auf die Zustandsprüfung nicht, innerhalb von 90 Sekunden dreimal. Protokoll von `app` lesen; `docker compose restart app` |
@@ -826,7 +1003,11 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
   der Seite nicht lesbar. Sein Name beginnt mit `__Host-`: Diesen Namen nimmt der Browser
   nur von `meet.tnickel-ki.de` selbst an, keine andere Seite auf `tnickel-ki.de` kann ein
   gleichnamiges Cookie unterschieben, das die Anmeldung lahmlegen würde.
-- Das Passwort liegt nur als Hash (scrypt) in `.env`.
+- Das Passwort liegt nur als Hash in `.env`: scrypt mit dem Aufwand N = 131072 (128 MiB
+  Arbeitsspeicher, rund 0,3 Sekunden je Prüfung). Ein solcher Hash lässt sich auch mit
+  schneller Hardware nur teileweise raten. Höchstens zwei Prüfungen laufen gleichzeitig,
+  der Speicherbedarf bleibt so begrenzt. Ein Hash mit älterem, schwächerem Aufwand gilt
+  weiter; beim Start steht dann eine Warnung im Protokoll.
 - **Das Passwort der Verwaltung lässt sich nicht durchprobieren.** Je Adresse (bei IPv6:
   je Adressblock) sind drei Versuche frei; schlagen drei fehl, beginnt eine Wartezeit von
   30 Sekunden, die jeder weitere Fehler verdoppelt – höchstens 15 Minuten. Während der
@@ -921,7 +1102,7 @@ server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Bee
   app.js           Schnittstellen und Seiten
   meetings.js      Zeitfenster, Name, Meeting-Zahl
   scheduler.js     beendet Meetings zum Ablauf des Zeitraums
-  livekit.js       Räume anlegen, zählen, löschen, Token ausstellen
+  livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, das Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
   limiter.js       Zeitfenster-Limit je Adresse (Beitritt), Adressblock bei IPv6
   lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen, Pause bei Raten aus vielen Adressen
@@ -930,8 +1111,11 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   app.js           Einstiegsseite, Meeting-Raum, Bedienung
   connection.js    Verbindungsqualität: Antwortzeit und Paketverlust lesen, bewerten, glätten
   tiles.js         rechnet Größe und Zahl der Kacheln für das Fenster
+  shortcuts.js     Tastaturkürzel: welche Taste bewirkt was, Aufschrift am Mac
+  level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
   hintergrund.js   Hintergrund-Erkennung, eigenes Bündel, wird erst bei Bedarf geladen
+  copy.js          Link kopieren mit Bestätigung an der Schaltfläche (Raum und Verwaltung)
   chat.js, messages.js, rejoin.js, devices.js, admin-list.js, ui.js
                    die übrige Logik der Seiten, je Datei ohne Anzeige und im Node testbar
 public/            Einstiegsseite, Meeting-Raum, Verwaltung, Stylesheet
@@ -948,8 +1132,10 @@ Dockerfile, docker-compose.yml   Betrieb auf dem Server
 
 ## Noch nicht geprüft
 
-Alles unten Stehende wurde noch nie mit echten Geräten oder auf dem Server ausprobiert,
-nur mit künstlichem Bild und Ton in unsichtbaren Chrome-Fenstern.
+Was auf dem Server geprüft ist, steht unter [8. Alles prüfen](#8-alles-prüfen) und im
+Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Geräten, in
+einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
+und Ton in unsichtbaren Chrome-Fenstern.
 
 - **Hintergrund-Erkennung mit einem echten Menschen.** Im Test ist die Person eine
   gezeichnete Figur mit Hautton, Haaren und Pullover. Die Erkennung findet sie: Vor dem
@@ -957,21 +1143,23 @@ nur mit künstlichem Bild und Ton in unsichtbaren Chrome-Fenstern.
   Bild. Aber sie schimmert an den Rändern halb durch, denn eine Zeichnung ist für die
   Erkennung kein echter Mensch. Ob ein Mensch deckend bleibt und wie sauber die Ränder
   sind (Haare, Brille, bewegte Hände), zeigt erst der Versuch mit echter Kamera.
-- **Docker:** Das Image wurde noch nie gebaut, und die beiden Container sind noch nie
-  gelaufen. Auf dem Entwicklungsrechner lief Docker während der Entwicklung nicht. Die
-  nginx-Dateien sind ebenfalls noch nie auf einem Server geladen worden.
-- **Der ganze Abschnitt „Auf dem Server einrichten"** einschließlich Sicherung,
-  täglichem Sicherungsauftrag und Rücksicherung.
-- **Der Schutz der Anmeldung auf dem echten Server.** Die Regeln sind im Test mit
-  gemeldeten Adressen geprüft, auch unter Angriff: 50 gleichzeitige Anfragen von einer
-  Adresse bekommen drei Prüfungen, 30 gleichzeitige aus zehn Adressen zehn und danach
-  Pause für alle; eine vorgetäuschte Adresse ändert nichts. Auf dem Server hat das noch
-  niemand ausgelöst, und ob dort wirklich nur nginx die Adresse melden kann, zeigt erst
-  Schritt 8. nginx hat zudem eine eigene, gröbere Begrenzung (nicht geprüft): Wer
-  schneller als alle 10 Sekunden einen Versuch abschickt, sieht von nginx zuerst „Die
-  Anmeldung klappt gerade nicht", bevor die Anwendung überhaupt zählt.
-- **Dass die Ports 7880 und 3005 von außen wirklich geschlossen sind.** Das hängt allein
-  von der Firewall des Servers ab. Geprüft wird es in Schritt 8.
+- **Docker und der Server auf Dauer.** Gebaut, gestartet und mit zwei Personen in einem
+  Meeting geprüft sind die Container am 13.12.2026, ebenso die nginx-Dateien und der
+  Hook. Nicht gemessen: der Speicherbedarf über Stunden, fünf Personen gleichzeitig, ein
+  Neustart des ganzen Servers (ob Container, nginx und der Zeitdienst von selbst wieder
+  laufen) und ob die UDP-Puffer des Servers groß genug sind, die LiveKit bei jedem Start
+  bemängelt.
+- **Sicherung, täglicher Sicherungsauftrag und Rücksicherung auf dem Server**
+  (Abschnitte unter „Im Betrieb").
+- **Der Schutz der Anmeldung im Ernstfall.** Auf dem Server geprüft ist der Ablauf: Drei
+  falsche Anmeldungen führen zur Wartezeit, das richtige Passwort gilt in ihr nicht,
+  danach klappt die Anmeldung wieder. Wer schneller als alle 10 Sekunden versucht, wird
+  von nginx abgewiesen, bevor die Anwendung zählt. Eine von außen mitgeschickte
+  vorgetäuschte Absenderadresse ignoriert die Anwendung. Nicht ausgelöst wurde auf dem
+  Server der Angriff aus vielen Adressen zugleich („Anmeldung pausiert für alle") und
+  der Ansturm mit fünfzig gleichzeitigen Anfragen. Beides ist nur im Test mit gemeldeten
+  Adressen geprüft: 50 gleichzeitige Anfragen von einer Adresse bekommen drei Prüfungen,
+  30 gleichzeitige aus zehn Adressen zehn und danach Pause für alle.
 - **Echte Kameras, Mikrofone und Headsets.** Im Test ist der Ton stumm und das Bild
   gezeichnet. Deshalb wurde auch nie ausgelöst: die Hervorhebung dessen, der gerade
   spricht (farbiger Rand an der Kachel).
@@ -1008,7 +1196,10 @@ nur mit künstlichem Bild und Ton in unsichtbaren Chrome-Fenstern.
   Drehen des Geräts, die Adressleiste, die beim Scrollen ein- und ausblendet, und echte
   Kameras, die hochkante Bilder liefern. Das gilt auch für den Hintergrund: wie viel
   Rechenzeit er auf einem älteren Handy kostet, ist ungemessen.
-- **Der Relay-Dienst in einem strengen Firmennetz.**
+- **Der Relay-Dienst in einem echten strengen Netz.** Dass der Relay über UDP (3478) Ton
+  und Bild trägt, ist von außen erzwungen und gemessen (13.12.2026). Nicht gemessen ist
+  ein echtes Firmennetz. Der Relay hilft dort nur, wenn das Netz UDP zu 3478 durchlässt;
+  der Relay über TLS wirkt nicht (Schritt 5).
 - **Auslastung des Servers** mit 5 Personen gleichzeitig.
 - **Die Abfrage bei `npm run hash-password`**, wenn du das Passwort von Hand eintippst.
   Getestet wurde nur die Variante mit weitergereichter Eingabe.
@@ -1018,6 +1209,24 @@ nur mit künstlichem Bild und Ton in unsichtbaren Chrome-Fenstern.
 - **Das Auswahl-Fenster beim Bildschirm teilen** (Fenster, Tab oder Bildschirm) und
   eine echte Bildschirm-Aufnahme. Getestet wurde der Weg im Programm mit einem
   künstlichen Bild als Bildschirm.
+- **Der Ton beim Bildschirm teilen mit echtem Ton.** Im Test liefert der geteilte
+  Bildschirm eine stumme Tonspur. Geprüft ist, dass sie als eigene Spur mitgeht, bei den
+  anderen ankommt und mit dem Teilen endet. Ob ein echter Browser den Ton mitliefert,
+  hängt an seinem Häkchen („Auch Systemaudio teilen"); Firefox etwa kann es am Handy
+  nicht, und die Seite teilt dann ohne Ton weiter. Ob ein Ton hörbar ankommt, zeigt erst
+  ein echtes Video im geteilten Tab.
+- **Das echte Vollbild.** Der fensterlose Test-Browser verweigert Vollbild, deshalb ist
+  dort nur der Ablauf nachgebildet und geprüft: Schaltfläche, Doppelklick, Kürzel,
+  Umschalten, der Hinweis bei Ablehnung. Wie das Bild im Vollbild aussieht (mittig auf
+  Schwarz, in seinem Seitenverhältnis), ist nur an der Stilvorlage geprüft. Einmal am
+  Computer ansehen.
+- **Die Mikrofon-Anzeige mit einem echten Mikrofon.** Im Test schaltet ein Klanggenerator
+  das Kunstmikrofon laut und still. Wo die Schwelle zwischen „still" und „nimmt auf" bei
+  echtem Rauschen und leiser Stimme liegt, ist geschätzt (−40 dB).
+- **Die Tastaturkürzel auf anderen Tastaturen und Browsern.** Geprüft ist das Erkennen
+  der Tasten nach ihrer Lage, auch mit AltGr; ob der Browser jedes Kürzel wirklich an die
+  Seite durchlässt, ist nur im Test-Chromium geprüft. Ob Strg + Umschalt + B, C, F und V
+  im Firefox, in Edge oder am Mac frei sind, zeigt der erste Versuch.
 - **Ton und Bild nach einer längeren Trennung.** Im Test dauerte der Ausfall des
   Meeting-Servers rund eine Minute, danach kam jede Person per „Erneut beitreten" zurück.
 - **Die Bildschirmtastatur am Handy.** Ob das Eingabefeld sichtbar bleibt, während die

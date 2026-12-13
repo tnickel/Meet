@@ -4,6 +4,11 @@ import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 // LiveKit meldet einen unbekannten Raum mit diesem Fehlercode
 export const isNotFound = (err) => err?.code === 'not_found';
 
+// Was der Raum über sein Meeting weiß (seine Metadaten): sein Ende. Die Seite im Browser
+// liest es beim Betreten und bei jeder Änderung (RoomMetadataChanged). So erfahren alle im
+// Raum, wenn die Verwaltung den Zeitraum ändert, etwa ein laufendes Meeting verlängert
+const roomMetadata = (endsAt) => JSON.stringify({ endsAt: new Date(endsAt).toISOString() });
+
 export class LiveKitService {
     constructor({ url, publicUrl, apiKey, apiSecret, maxParticipants, limits: cfg }) {
         this.publicUrl = publicUrl;
@@ -15,14 +20,27 @@ export class LiveKitService {
     }
 
     // Legt den Raum an, falls er noch nicht existiert. LiveKit behandelt das als
-    // idempotent: für einen vorhandenen Raum wird nichts verändert.
-    async ensureRoom(code) {
+    // idempotent: für einen vorhandenen Raum wird nichts verändert. endsAt: das Ende des
+    // Meetings, das der Raum dann mitbekommt (siehe roomMetadata)
+    async ensureRoom(code, endsAt) {
         await this.client.createRoom({
             name: code,
             maxParticipants: this.maxParticipants,
             emptyTimeout: this.limits.roomEmptyTimeout,
             departureTimeout: this.limits.roomDepartureTimeout,
+            ...(endsAt ? { metadata: roomMetadata(endsAt) } : {}),
         });
+    }
+
+    // Bringt einem schon offenen Raum das (neue) Ende seines Meetings bei. Einen Raum, den
+    // es nicht gibt (noch niemand drin, oder nach abgelaufener Zeit geschlossen), erreicht
+    // es nicht: Er bekommt das Ende, sobald er wieder angelegt wird (ensureRoom)
+    async setEndsAt(code, endsAt) {
+        try {
+            await this.client.updateRoomMetadata(code, roomMetadata(endsAt));
+        } catch (err) {
+            if (!isNotFound(err)) throw err;
+        }
     }
 
     async countParticipants(code) {

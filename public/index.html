@@ -39,7 +39,9 @@
         <header class="room-header">
             <div class="room-id">
                 <span class="eyebrow">Meeting</span>
-                <span class="room-code" id="room-code"></span>
+                <!-- Die Zahl ist eine Schaltfläche: Ein Klick kopiert den Einladungslink (app.js).
+                     Die Zahl steht in einem eigenen Span, damit das Symbol daneben bestehen bleibt -->
+                <button class="room-code" type="button" id="room-code" title="Einladungslink kopieren"><span id="room-code-value"></span><span class="room-code-icon" data-icon="copy"></span></button>
             </div>
             <!-- Am Handy bleibt nur „bis HH:MM" von der Restzeit (style.css) -->
             <div class="room-time" id="room-time"><span class="time-clock"></span><span class="time-left"></span><span class="time-until"></span></div>
@@ -68,6 +70,13 @@
                     <button class="btn btn-secondary btn-small" type="submit">Senden</button>
                 </form>
             </aside>
+        </div>
+
+        <!-- Solange niemand sonst im Raum ist: wie andere beitreten (syncPeople in app.js).
+             Die Leiste steht im Fluss zwischen Bild und Bedienung und verdeckt nichts -->
+        <div class="alone" id="alone-hint" hidden>
+            <span class="alone-text">Du bist noch allein im Raum. Andere treten mit diesem Link bei:</span>
+            <button class="btn btn-secondary btn-small" type="button" id="alone-copy"><span data-icon="copy"></span><span>Link kopieren</span></button>
         </div>
 
         <!-- Die Hinweise (title) nennen den Zweck auch dann, wenn in einem schmalen Fenster
@@ -113,6 +122,14 @@
                 <span class="field-label">Mikrofon</span>
                 <select class="input" id="mic-select"></select>
             </label>
+            <!-- Ob das Mikrofon etwas aufnimmt: Balken und ein Satz dazu (app.js, level.js) -->
+            <div class="mic-level">
+                <div class="mic-bars" id="mic-bars" role="meter" aria-label="Lautstärke am Mikrofon" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="still"></div>
+                <div class="mic-state">
+                    <p id="mic-state" role="status"></p>
+                    <button class="btn btn-secondary btn-small" type="button" id="mic-enable" hidden>Einschalten</button>
+                </div>
+            </div>
             <label class="field">
                 <span class="field-label">Kamera</span>
                 <select class="input" id="camera-select"></select>
@@ -121,6 +138,29 @@
                 <span class="field-label">Lautsprecher</span>
                 <select class="input" id="speaker-select"></select>
             </label>
+            <!-- Nur auf Geräten mit Tastatur (app.js) -->
+            <button class="btn btn-secondary btn-small" type="button" id="keys-open" hidden>Tastaturkürzel</button>
+        </dialog>
+
+        <!-- Rückfrage vor dem Verlassen: Ein Versehentlicher Klick soll nicht aus dem
+             Meeting werfen. „Bleiben" steht zuerst und bekommt den Fokus -->
+        <dialog class="dialog" id="leave-dialog" aria-labelledby="leave-title" aria-describedby="leave-text">
+            <h2 id="leave-title">Meeting verlassen?</h2>
+            <p class="dialog-hinweis" id="leave-text">Solange der Zeitraum läuft, kannst du mit demselben Link wieder beitreten.</p>
+            <div class="dialog-actions">
+                <button class="btn btn-secondary" type="button" id="leave-stay" autofocus>Bleiben</button>
+                <button class="btn btn-danger" type="button" id="leave-confirm">Verlassen</button>
+            </div>
+        </dialog>
+
+        <!-- Die Übersicht der Tastaturkürzel: öffnet mit ? in der Seite, die Einträge setzt app.js -->
+        <dialog class="dialog dialog-keys" id="keys-dialog" aria-labelledby="keys-title">
+            <div class="dialog-header">
+                <h2 id="keys-title">Tastaturkürzel</h2>
+                <button class="icon-button" type="button" id="keys-close" data-icon="close" aria-label="Schließen"></button>
+            </div>
+            <dl class="keys" id="keys-list"></dl>
+            <p class="dialog-hinweis keys-hinweis">Esc schließt ein Fenster und beendet das Vollbild.</p>
         </dialog>
 
         <dialog class="dialog dialog-hintergrund" id="hintergrund-dialog">

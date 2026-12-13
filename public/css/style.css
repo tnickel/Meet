@@ -18,6 +18,11 @@
     --accent-purple: #8b5cf6;
     /* Violet 500 */
     --accent-mixed: linear-gradient(135deg, var(--accent-cyan) 0%, var(--accent-purple) 100%);
+    /* Derselbe Verlauf, zwei Stufen dunkler. Auf ihm steht weiße Schrift (die
+       Haupt-Schaltflächen): Auf dem hellen Verlauf waren es 2,4 : 1, hier 5,4 : 1 bis
+       5,7 : 1, verlangt sind 4,5 : 1. Text in diesen Farben auf dunklem Grund (etwa die
+       kleine Überschrift) braucht dagegen die helle Stufe */
+    --accent-strong: linear-gradient(135deg, #0e7490 0%, #7c3aed 100%);
 
     --danger: #ef4444;
     --success: #34d399;
@@ -107,7 +112,7 @@ p {
 }
 
 .btn-primary {
-    background: var(--accent-mixed);
+    background: var(--accent-strong);
     color: white;
     box-shadow: 0 4px 15px rgba(6, 182, 212, 0.3);
 }
@@ -324,7 +329,8 @@ select.input {
     height: 100vh;
     height: 100dvh;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    /* Kopfzeile, Bild, die Leiste „noch allein" (falls sie steht), Bedienung */
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
 }
 
 .room-header {
@@ -343,11 +349,38 @@ select.input {
     gap: 0.6rem;
 }
 
+/* Die Meeting-Zahl ist eine Schaltfläche: Ein Klick kopiert den Einladungslink (app.js).
+   Sie reicht für den Daumen 44 px hoch, ohne die Kopfzeile höher zu machen: Das Maß
+   ragt in deren Abstand */
 .room-code {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    margin-block: -0.6rem;
+    padding: 0 0.6rem 0 0.2rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: none;
+    color: inherit;
     font-family: var(--font-heading);
     font-size: 1.25rem;
     letter-spacing: 0.2em;
     font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.room-code:hover,
+.room-code:focus-visible {
+    border-color: var(--glass-border);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.room-code .icon {
+    width: 0.95rem;
+    height: 0.95rem;
+    color: var(--text-secondary);
 }
 
 .room-time {
@@ -549,6 +582,20 @@ select.input {
     white-space: nowrap;
 }
 
+/* Die eigene Kachel ist an „Du" zu erkennen, auch wenn mehrere denselben Namen tragen
+   oder die Spiegelung nicht auffällt (app.js). Die Schrift steht auf einer festen,
+   dunklen Fläche: 7 : 1, unabhängig davon, was im Bild dahinter ist */
+.tile-you {
+    flex: none;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: #155e75;
+    color: #ecfeff;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
 .tile-mic {
     display: none;
     line-height: 0;
@@ -587,6 +634,33 @@ select.input {
     object-fit: contain;
 }
 
+/* Vollbild des geteilten Bilds: Die Schaltfläche sitzt oben rechts in seiner Kachel
+   (app.js). Halbtransparent, damit sie wenig vom geteilten Fenster verdeckt */
+.screen-fullscreen {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    background: rgba(2, 6, 23, 0.6);
+    color: var(--text-primary);
+}
+
+.screen-fullscreen:hover {
+    background: rgba(2, 6, 23, 0.9);
+}
+
+/* Im Vollbild füllt die Zelle den ganzen Bildschirm (der Browser setzt ihre Maße
+   fest). Das Bild behält sein Seitenverhältnis (--bildbreite und --bildhoehe, siehe
+   app.js) und steht mittig auf Schwarz */
+.tile-slot-screen:fullscreen {
+    display: grid;
+    place-items: center;
+    background: #000;
+}
+
+.tile-slot-screen:fullscreen .tile-screen {
+    border-radius: 0;
+}
+
 .tiles.has-screen .tile-strip {
     display: flex;
     flex-wrap: wrap;
@@ -598,6 +672,28 @@ select.input {
     flex: none;
     width: 14rem;
     aspect-ratio: 16 / 9;
+}
+
+/* Solange niemand sonst im Raum ist: ein Hinweis und die Schaltfläche für den
+   Einladungslink (app.js). Die Leiste steht im Fluss zwischen Bild und Bedienung und
+   verdeckt nichts */
+.alone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem 0.9rem;
+    padding: 0.35rem 1rem;
+    border-top: 1px solid var(--glass-border);
+    background: rgba(2, 6, 23, 0.7);
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+/* Für den Daumen: die Schaltfläche 44 px hoch */
+.alone .btn {
+    min-height: 2.75rem;
 }
 
 /* So breit wie der Text, höchstens so breit wie die Bühne; auf schmalem Handy
@@ -681,8 +777,9 @@ select.input {
 
 .control-leave,
 .control-leave:hover {
-    border-color: var(--danger);
-    background: var(--danger);
+    border-color: #dc2626;
+    /* Dunkler als --danger: Auf Rot 500 waren es mit weißer Schrift 3,8 : 1, hier 4,8 : 1 */
+    background: #dc2626;
     color: white;
 }
 
@@ -800,6 +897,119 @@ select.input {
 
 .dialog .field:last-child {
     margin-bottom: 0;
+}
+
+/* Die Felder einer Liste (etwa Von und Bis) haben ihren Abstand vom Raster */
+.dialog .field-list {
+    margin-bottom: 0.9rem;
+}
+
+.dialog .field-list .field {
+    margin-bottom: 0;
+}
+
+/* Die Schaltflächen am Ende eines Fensters: die ungefährliche rechts außen zuerst */
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.6rem;
+}
+
+/* ─── Mikrofon-Anzeige im Gerätefenster ────────────────── */
+
+/* Ein Balkenfeld: So viele der 24 Balken leuchten, wie das Mikrofon laut ist. Grün bis
+   zwei Drittel, darüber gelb, am Anschlag rot (app.js, level.js) */
+.mic-level {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-bottom: 0.9rem;
+}
+
+.mic-bars {
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    height: 1.5rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    background: rgba(2, 6, 23, 0.6);
+}
+
+.mic-bars span {
+    flex: 1;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.mic-bars span.lit {
+    background: var(--success);
+}
+
+.mic-bars span:nth-child(n + 17).lit {
+    background: var(--warning);
+}
+
+.mic-bars span:nth-child(n + 22).lit {
+    background: var(--danger);
+}
+
+.mic-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+/* ─── Übersicht der Tastaturkürzel ─────────────────────── */
+
+.dialog-keys {
+    width: min(26rem, calc(100% - 2rem));
+}
+
+.keys {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+}
+
+.keys > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.keys dt {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+}
+
+.keys dd {
+    display: flex;
+    gap: 0.3rem;
+    margin: 0;
+    white-space: nowrap;
+}
+
+kbd {
+    min-width: 1.7rem;
+    padding: 0.15rem 0.45rem;
+    border: 1px solid var(--glass-border);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-family: var(--font-body);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: center;
+}
+
+.keys + .keys-hinweis {
+    margin: 1rem 0 0;
 }
 
 /* ─── Hintergrund-Auswahl ─────────────────────────────── */
@@ -979,13 +1189,24 @@ form#create-form {
     font-variant-numeric: tabular-nums;
 }
 
+/* Die Adresse ist ein Link zur Einstiegsseite des Meetings (deshalb unterstrichen, wie
+   Links von sich aus sind). Er nimmt nur die Breite seines Textes ein */
 .result-link {
+    align-self: flex-start;
+    max-width: 100%;
     overflow-wrap: anywhere;
-    color: var(--text-secondary);
+    color: var(--accent-cyan);
 }
 
 .result .btn {
     align-self: flex-start;
+}
+
+/* „Meeting öffnen" und „Link kopieren" nebeneinander; zu schmal, stehen sie untereinander */
+.result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
 }
 
 .table-wrap {
@@ -1049,6 +1270,23 @@ form#create-form {
     font-variant-numeric: tabular-nums;
 }
 
+/* Die Zahl eines Meetings, das noch nicht beendet ist, ist ein Link zur Einstiegsseite */
+.code-link {
+    color: var(--accent-cyan);
+}
+
+.result-link:hover,
+.code-link:hover {
+    color: #22d3ee;
+}
+
+.result-link:focus-visible,
+.code-link:focus-visible {
+    outline: 2px solid var(--accent-cyan);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
 .badge {
     display: inline-block;
     padding: 0.15rem 0.7rem;
@@ -1073,6 +1311,42 @@ form#create-form {
     color: var(--text-secondary);
 }
 
+/* Kopf der Liste: Überschrift und der Schalter für beendete Meetings */
+.list-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+}
+
+.check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    /* Für den Daumen: 44 px hoch, ohne den Kopf der Liste höher zu machen */
+    min-height: 2.75rem;
+    margin-block: -0.6rem;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.check input {
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0;
+    accent-color: var(--accent-cyan);
+}
+
+/* Die Schaltflächen einer Zeile: Zeitraum ändern und Beenden */
+.row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.4rem;
+}
+
 .empty {
     padding: 0.5rem 0;
     color: var(--text-secondary);
@@ -1086,13 +1360,19 @@ form#create-form {
     }
 
     /* Für den Daumen: die Schaltflächen einer Zeile mindestens 44 px hoch, das
-       Kopier-Symbol auch breit */
+       Kopier-Symbol auch breit, die Zahl als Link ebenfalls hoch */
     .table .btn {
         min-height: 2.75rem;
     }
 
     .btn.row-copy {
         width: 2.75rem;
+    }
+
+    .code-link {
+        display: flex;
+        align-items: center;
+        min-height: 2.75rem;
     }
 }
 
@@ -1190,6 +1470,17 @@ form#create-form {
     .time-until {
         display: inline;
     }
+
+    /* Eng in der Kopfzeile: Die Zahl bleibt eine Schaltfläche, nur ihr Symbol weicht.
+       Der Hinweis beim Daraufzeigen und die Leiste „noch allein" nennen den Link weiter */
+    .room-code {
+        gap: 0;
+        padding-right: 0.2rem;
+    }
+
+    .room-code .icon {
+        display: none;
+    }
 }
 
 @media (max-width: 1080px) {
@@ -1235,12 +1526,19 @@ form#create-form {
     }
 
     /* Ab drei Bildern: kleinere Namensschilder, sie passen sonst nicht auf die Kachel.
-       Die Kachelwand merkt sich die Zahl in data-count (siehe app.js) */
+       Die Kachelwand merkt sich die Zahl in data-count (siehe app.js). Das „Du" der
+       eigenen Kachel bleibt auch dann zu erkennen */
     .tiles:not([data-count='0']):not([data-count='1']):not([data-count='2']) .tile-label {
         bottom: 0.4rem;
         left: 0.4rem;
         padding: 0.15rem 0.55rem;
         font-size: 0.75rem;
+    }
+
+    .tiles:not([data-count='0']):not([data-count='1']):not([data-count='2']) .tile-you,
+    .tiles.has-screen .tile-you {
+        padding: 0 0.3rem;
+        font-size: 0.7rem;
     }
 }
 
@@ -1270,6 +1568,11 @@ form#create-form {
         left: 0.4rem;
         padding: 0.15rem 0.55rem;
         font-size: 0.75rem;
+    }
+
+    .tile-you {
+        padding: 0 0.3rem;
+        font-size: 0.7rem;
     }
 }
 
@@ -1305,6 +1608,22 @@ form#create-form {
         left: 0.4rem;
         padding: 0.15rem 0.55rem;
         font-size: 0.75rem;
+    }
+
+    .tile-you {
+        padding: 0 0.3rem;
+        font-size: 0.7rem;
+    }
+
+    /* Knappe Höhe: auch die Leiste „noch allein" bleibt flach */
+    .alone {
+        padding: 0.2rem 1rem;
+        font-size: 0.85rem;
+    }
+
+    .alone .btn {
+        min-height: 2rem;
+        padding: 0.25rem 0.9rem;
     }
 }
 

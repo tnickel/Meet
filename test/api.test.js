@@ -587,6 +587,138 @@ describe('Admin: Meetings verwalten', () => {
         // Den Raum räumt später der Scheduler auf
         assert.equal(response.body.meeting.closedAt, undefined);
     });
+
+    // ─── Zeitraum ändern ───
+
+    it('verlängert ein laufendes Meeting und bringt den Raum das neue Ende bei', async () => {
+        const { log, lines } = captureLog();
+        const running = await signedIn({ log });
+        running.store.add(meetingData('123456', minutesFromNow(-20), minutesFromNow(10)));
+        running.livekit.join('123456', 'a');
+
+        const response = await running.call('PATCH', '/api/admin/meetings/123456', { body: { endsAt: minutesFromNow(60) } });
+        assert.equal(response.status, 200);
+        assert.equal(response.body.informed, true);
+        assert.equal(response.body.meeting.status, 'active');
+        assert.equal(response.body.meeting.startsAt, minutesFromNow(-20));
+        assert.equal(response.body.meeting.endsAt, minutesFromNow(60));
+        assert.equal(response.body.meeting.participants, 1);
+        assert.equal(running.store.get('123456').endsAt, minutesFromNow(60));
+        // Der Raum erfährt das neue Ende, die Seite im Meeting auch
+        assert.equal(running.livekit.metadata.get('123456'), minutesFromNow(60));
+        assert.equal(lines.some((line) => line.level === 'info' && /^Meeting 123456 geändert: .* bis /.test(line.text)), true);
+    });
+
+    it('verlegt ein geplantes Meeting', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('111111', minutesFromNow(30), minutesFromNow(90)));
+
+        const response = await running.call('PATCH', '/api/admin/meetings/111111', { body: { startsAt: minutesFromNow(50), endsAt: minutesFromNow(120) } });
+        assert.equal(response.status, 200);
+        assert.equal(response.body.meeting.status, 'scheduled');
+        assert.equal(response.body.meeting.startsAt, minutesFromNow(50));
+        assert.equal(response.body.meeting.endsAt, minutesFromNow(120));
+        // Den Raum gibt es noch nicht: Das Ende bekommt er, sobald ihn jemand betritt
+        assert.equal(response.body.informed, true);
+        assert.equal(running.livekit.metadata.size, 0);
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '111111', name: 'Anna' } })).status, 409);
+    });
+
+    it('öffnet ein abgelaufenes Meeting wieder und zählt dann wieder seine Leute', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('123456', minutesFromNow(-90), minutesFromNow(-30), { closedAt: minutesFromNow(-30) }));
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '123456', name: 'Anna' } })).status, 410);
+
+        const response = await running.call('PATCH', '/api/admin/meetings/123456', { body: { startsAt: minutesFromNow(0), endsAt: minutesFromNow(30) } });
+        assert.equal(response.status, 200);
+        assert.equal(response.body.meeting.status, 'active');
+        assert.equal(response.body.meeting.closedAt, undefined);
+        assert.equal('closedAt' in running.store.get('123456'), false);
+
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '123456', name: 'Anna' } })).status, 200);
+        running.livekit.join('123456', 'a');
+        const list = await running.call('GET', '/api/admin/meetings');
+        assert.equal(list.body.meetings.find((meeting) => meeting.code === '123456').participants, 1);
+        assert.equal(running.livekit.metadata.get('123456'), minutesFromNow(30));
+    });
+
+    it('ändert nichts an einem Meeting, das die Verwaltung beendet hat', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        await running.call('POST', '/api/admin/meetings/123456/end');
+
+        const response = await running.call('PATCH', '/api/admin/meetings/123456', { body: { endsAt: minutesFromNow(60) } });
+        assert.equal(response.status, 409);
+        assert.match(response.body.error, /beendetes Meeting lässt sich nicht mehr ändern/);
+        assert.equal(running.store.get('123456').endsAt, minutesFromNow(30));
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '123456', name: 'Anna' } })).status, 410);
+    });
+
+    it('lehnt einen unsinnigen neuen Zeitraum ab und ändert dabei nichts', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('123456', minutesFromNow(-20), minutesFromNow(10)));
+        running.store.add(meetingData('111111', minutesFromNow(30), minutesFromNow(90)));
+        running.livekit.join('123456', 'a');
+        const cases = [
+            ['123456', { startsAt: minutesFromNow(5), endsAt: minutesFromNow(60) }, /nicht auf später verlegen/],
+            ['123456', { endsAt: minutesFromNow(-20) }, /nach dem Anfang/],
+            ['123456', { endsAt: minutesFromNow(-19) }, /mindestens 5 Minuten/],
+            ['123456', { endsAt: minutesFromNow(24 * 60 - 20 + 5) }, /höchstens 24 Stunden/],
+            ['111111', { endsAt: minutesFromNow(-1) }, /nach dem Anfang/],
+            ['123456', {}, /Bitte Anfang oder Ende/],
+            ['123456', { endsAt: null }, /Bitte Anfang und Ende/],
+            ['123456', { endsAt: 'morgen' }, /Bitte Anfang und Ende/],
+            // Ohne Zone hinge der Zeitpunkt von der Ortszeit des Servers ab
+            ['123456', { endsAt: '2026-12-13T15:00:00' }, /Bitte Anfang und Ende/],
+        ];
+        for (const [code, body, error] of cases) {
+            const response = await running.call('PATCH', `/api/admin/meetings/${code}`, { body });
+            assert.equal(response.status, 400, JSON.stringify(body));
+            assert.match(response.body.error, error);
+        }
+        assert.equal(running.store.get('123456').endsAt, minutesFromNow(10));
+        assert.equal(running.store.get('111111').endsAt, minutesFromNow(90));
+        assert.equal(running.livekit.metadata.size, 0);
+    });
+
+    it('öffnet kein Meeting wieder, wenn schon die Zahl der offenen erreicht ist', async () => {
+        const running = await signedIn({ config: testConfig({ limits: { ...testConfig().limits, maxOpenMeetings: 1 } }) });
+        running.store.add(meetingData('123456', minutesFromNow(-90), minutesFromNow(-30)));
+        running.store.add(meetingData('111111', minutesFromNow(-20), minutesFromNow(10)));
+
+        const response = await running.call('PATCH', '/api/admin/meetings/123456', { body: { endsAt: minutesFromNow(20) } });
+        assert.equal(response.status, 400);
+        assert.match(response.body.error, /bereits 1 offene Meetings/);
+        assert.equal(running.store.get('123456').endsAt, minutesFromNow(-30));
+    });
+
+    it('schützt das Ändern vor Unangemeldeten, fremden Seiten und unbekannten Zahlen', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(-20), minutesFromNow(10)));
+        const body = { endsAt: minutesFromNow(60) };
+
+        assert.equal((await running.call('PATCH', '/api/admin/meetings/123456', { body, keepCookie: false })).status, 401);
+        await running.login();
+        assert.equal((await running.call('PATCH', '/api/admin/meetings/123456', { body, headers: { Origin: 'https://boese.example' } })).status, 403);
+        assert.equal((await running.call('PATCH', '/api/admin/meetings/654321', { body })).status, 404);
+        assert.equal((await running.call('PATCH', '/api/admin/meetings/abc', { body })).status, 404);
+        assert.equal(running.store.get('123456').endsAt, minutesFromNow(10));
+        assert.equal(running.livekit.metadata.size, 0);
+    });
+
+    it('vermerkt es, wenn der Raum das neue Ende nicht erfahren konnte, und ändert trotzdem', async () => {
+        const { log, lines } = captureLog();
+        const running = await signedIn({ log });
+        running.store.add(meetingData('123456', minutesFromNow(-20), minutesFromNow(10)));
+        running.livekit.join('123456', 'a');
+        running.livekit.failNext = true;
+
+        const response = await running.call('PATCH', '/api/admin/meetings/123456', { body: { endsAt: minutesFromNow(60) } });
+        assert.equal(response.status, 200);
+        assert.equal(response.body.informed, false);
+        assert.equal(running.store.get('123456').endsAt, minutesFromNow(60));
+        assert.equal(lines.some((line) => line.level === 'error' && /Raum 123456 konnte nicht über das neue Ende informiert werden/.test(line.text)), true);
+    });
 });
 
 describe('Herkunftsprüfung', () => {

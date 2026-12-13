@@ -13,11 +13,18 @@ import { Browser, sleep } from './browser.mjs';
 // - Wird eine Verbindung von einer Seite durchtrennt (Server getrennt, Server neu
 //   gestartet), meldet sie Fehler auf ihren Datenkanälen. Der Raum wird danach neu
 //   aufgebaut, Ton und Bild laufen wieder.
+// - Verlässt jemand den Raum, während bei den anderen noch eine seiner Spuren ankommt,
+//   verwirft sie diese: „Tried to add a track for a participant, that's not present".
+//   Die Spur gehört dem, der weg ist, es fehlt nichts. Am 13.12.2026 im ganzen Test zweimal
+//   gesehen, als eine Seite wenige Hundertstelsekunden nach dem erneuten Beitritt neu
+//   geladen wurde; die Meldung lief vor dem Beitritt der neuen Sitzung. Gezielt
+//   nachgestellt (50 Durchgänge) trat sie nicht auf.
 export const HARMLESS = [
     /Cancelled publication by calling unpublish/,
     /^missing track resolver for [\w-]+( Object)?$/,
     /^DataChannel error on (lossy|reliable): /,
     /^publisher data channel '[^']+' closed unexpectedly/,
+    /^Tried to add a track for a participant, that's not present\. Sid: PA_\w+( Object)?$/,
 ];
 
 export function createChecks() {
@@ -56,8 +63,11 @@ export class Troupe {
         this.pageOptions = pageOptions;
         // Jeder Eintrag: { browser, page }
         this.members = [];
-        // Fehlermeldungen aus Tabs, die schon geschlossen sind: { name, errors }
+        // Fehlermeldungen aus Tabs, die schon geschlossen sind: { name, group, errors }
         this.errorLog = [];
+        // Die Gruppe, die gerade läuft (run.mjs setzt sie): Sie sagt später, woher eine
+        // Meldung kam
+        this.group = '';
         this.nextPort = 9352;
     }
 
@@ -65,7 +75,9 @@ export class Troupe {
     allErrors() {
         return [
             ...this.errorLog,
-            ...this.members.map((member) => ({ name: member.page.name, errors: member.page.unexpectedErrors({ ignore: HARMLESS }) })).filter((entry) => entry.errors.length),
+            ...this.members
+                .map((member) => ({ name: member.page.name, group: this.group, errors: member.page.unexpectedErrors({ ignore: HARMLESS }) }))
+                .filter((entry) => entry.errors.length),
         ];
     }
 
@@ -112,7 +124,7 @@ export class Troupe {
         if (index === -1) return;
         this.members.splice(index, 1);
         const errors = member.page.unexpectedErrors({ ignore: HARMLESS });
-        if (errors.length) this.errorLog.push({ name: member.page.name, errors });
+        if (errors.length) this.errorLog.push({ name: member.page.name, group: this.group, errors });
         await member.page.close().catch(() => {});
         await member.browser.close();
     }
@@ -127,9 +139,11 @@ export class Troupe {
         for (const member of this.members.slice()) await this.close(member);
     }
 
-    // Verlässt den Raum über die Schaltfläche und wartet auf die Einstiegsseite
+    // Verlässt den Raum über die Schaltfläche und die Rückfrage und wartet auf die
+    // Einstiegsseite
     async leave(page) {
         await page.click('#leave');
+        await page.click('#leave-confirm');
         await page.waitFor('!document.getElementById("join-view").hidden', { label: `${page.name}: zurück auf der Einstiegsseite` });
     }
 }

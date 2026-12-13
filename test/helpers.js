@@ -42,6 +42,8 @@ process.on('exit', () => {
 export class FakeLiveKit {
     constructor() {
         this.rooms = new Map();
+        // Ende des Meetings je Raum (room.metadata, siehe server/livekit.js)
+        this.metadata = new Map();
         this.tokens = [];
         this.deleted = [];
         this.failNext = false;
@@ -54,9 +56,17 @@ export class FakeLiveKit {
         throw new Error('connect ECONNREFUSED 127.0.0.1:7880');
     }
 
-    async ensureRoom(code) {
+    async ensureRoom(code, endsAt) {
         this.maybeFail();
         if (!this.rooms.has(code)) this.rooms.set(code, new Set());
+        if (endsAt) this.metadata.set(code, endsAt);
+    }
+
+    // Bringt einem offenen Raum das neue Ende bei. Einen Raum, den es nicht gibt, erreicht
+    // es nicht (er bekommt es bei ensureRoom), wie in der echten Klasse
+    async setEndsAt(code, endsAt) {
+        this.maybeFail();
+        if (this.rooms.has(code)) this.metadata.set(code, endsAt);
     }
 
     async countParticipants(code) {
@@ -67,6 +77,7 @@ export class FakeLiveKit {
     async deleteRoom(code) {
         this.maybeFail();
         this.rooms.delete(code);
+        this.metadata.delete(code);
         this.deleted.push(code);
     }
 

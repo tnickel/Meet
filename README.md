@@ -13,14 +13,21 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
 ## Funktionen
 
 - Einstieg über `https://meet.tnickel-ki.de/123456`: nur Name und Zahl, kein Login
-- Verwaltung hinter Anmeldung: Meeting mit Zeitraum anlegen, Link kopieren (direkt nach
-  dem Anlegen und später über das Symbol neben der Zahl), beenden
+- Verwaltung hinter Anmeldung: Meeting mit Zeitraum anlegen, mit „Meeting öffnen"
+  selbst hinein (die Zahl in der Liste ist derselbe Link), Link kopieren (direkt nach
+  dem Anlegen und später über das Symbol neben der Zahl), Zeitraum ändern (verlängern,
+  verlegen, ein abgelaufenes wieder öffnen; die Leute im Raum sehen das neue Ende
+  sofort), beenden, beendete ausblenden
 - Die Meeting-Zahl gilt nur im Zeitraum. Davor steht dort, wann es beginnt, danach
   ist es beendet. Zum Ende werden alle Teilnehmer getrennt.
 - Höchstens 5 Personen pro Meeting, von LiveKit serverseitig durchgesetzt
-- Mikrofon, Kamera, Bildschirm teilen, Text-Chat, Geräteauswahl. Am Handy eingerichtet
-  für hochkant und quer, auch mit fünf Personen; im Querformat passen Einstieg und
-  Anmeldung ohne Blättern auf den Bildschirm
+- Mikrofon, Kamera, Bildschirm teilen (mit Ton des geteilten Tabs, Vollbild des
+  geteilten Bilds), Text-Chat, Geräteauswahl mit Anzeige, ob das Mikrofon etwas
+  aufnimmt. Am Handy eingerichtet für hochkant und quer, auch mit fünf Personen; im
+  Querformat passen Einstieg und Anmeldung ohne Blättern auf den Bildschirm
+- Tastaturkürzel am Computer (Mikrofon, Kamera, Teilen, Chat, Vollbild, Verlassen),
+  Übersicht per `?`. Vor dem Verlassen fragt die Seite nach. Ist man allein im Raum,
+  steht da, wie die anderen beitreten, mit „Link kopieren"
 - Jeder sieht oben in der Kopfzeile, wie gut seine eigene Verbindung ist: die
   Antwortzeit in Millisekunden, grün, gelb, orange oder rot
 - Die Bildqualität passt sich von selbst an: Jede Kamera wird in mehreren Größen
@@ -53,8 +60,8 @@ als sichere Seite, Kamera und Mikrofon lassen sich also freigeben.
 | Befehl | Zweck |
 | --- | --- |
 | `npm run dev` | LiveKit-Testserver und Meet zusammen starten |
-| `npm test` | 247 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
-| `npm run test:e2e` | alles im echten Browser durchspielen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 6 Minuten, braucht installiertes Chrome) |
+| `npm test` | 296 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
+| `npm run test:e2e` | alles im echten Browser durchspielen, 280 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 8 Minuten, braucht installiertes Chrome) |
 | `npm run test:bilder` | die acht Bilder der Anleitung neu aufnehmen |
 | `npm run hash-password` | Hash für ein neues Admin-Passwort erzeugen |
 | `npm run build` | Frontend neu bündeln, läuft vor jedem Start automatisch |
@@ -68,9 +75,10 @@ Anleitung, Abschnitt „Automatische Tests".
 
 Alles liegt dort in `/opt/meet` und läuft über Docker Compose. nginx bleibt, wie es
 ist, und bekommt nur zwei eigene Dateien dazu: die Seite und die Begrenzungen. Diese
-Schritte sind vorbereitet und noch
-nicht am Server ausgeführt (Stand 13.12.2026). Ausführlich mit Prüfungen:
-[doc/ANLEITUNG.md](doc/ANLEITUNG.md), Abschnitt „Auf dem Server einrichten".
+Schritte sind am 13.12.2026 ausgeführt und geprüft; Meet läuft unter
+[https://meet.tnickel-ki.de](https://meet.tnickel-ki.de). Ausführlich mit Prüfungen und
+dem, was noch offen ist: [doc/ANLEITUNG.md](doc/ANLEITUNG.md), Abschnitt „Auf dem Server
+einrichten".
 
 1. **DNS:** `meet.tnickel-ki.de` und `turn.meet.tnickel-ki.de` als A-Records auf die
    Adresse des Servers legen.
@@ -81,20 +89,27 @@ nicht am Server ausgeführt (Stand 13.12.2026). Ausführlich mit Prüfungen:
    ufw allow 7881/tcp   # Ton und Bild über TCP
    ufw allow 7882/udp   # Ton und Bild über UDP
    ufw allow 3478/udp   # Relay für strenge Netze
-   ufw allow 3478/tcp
-   ufw allow 5349/tcp   # Relay über TLS
+   ufw allow 5349/tcp   # Relay über TLS (wirkt bislang nicht, siehe unten)
    ```
 
-3. **Zertifikat** für beide Adressen holen.
+3. **Zertifikat** für beide Adressen holen. Let's Encrypt ruft dafür unter jedem Namen
+   eine Datei über Port 80 ab: zuerst eine Übergangs-Seite für Port 80 anlegen, die beide
+   Namen führt und den Pfad der Prüfdateien aus `/var/www/letsencrypt` ausliefert (Inhalt
+   in der Anleitung), das Verzeichnis mit `mkdir -p /var/www/letsencrypt` anlegen, dann:
 
    ```
-   certbot certonly --nginx -d meet.tnickel-ki.de -d turn.meet.tnickel-ki.de
+   certbot certonly --webroot -w /var/www/letsencrypt -d meet.tnickel-ki.de -d turn.meet.tnickel-ki.de
    ```
+
+   Mit `--webroot` legt certbot nur eine Datei in das Verzeichnis ab. nginx wird dabei
+   nicht verändert und nicht neu geladen.
 
 4. **Meet ablegen:** Projekt nach `/opt/meet` kopieren (Befehle zum Packen und Hochladen
    stehen in der Anleitung, Schritt 4) und `.env` aus `deploy/.env.server.example`
-   anlegen. `ADMIN_PASSWORD_HASH` kommt von `npm run hash-password` (lokal im Projekt).
-   Bei `LIVEKIT_KEYS` stehen API-Key und Secret noch einmal, getrennt durch `: `.
+   anlegen. `ADMIN_PASSWORD_HASH` kommt von `npm run hash-password` (lokal im Projekt),
+   mitsamt den einfachen Anführungszeichen: Docker Compose ersetzt sonst alles nach dem
+   `$` im Hash, und keine Anmeldung gelingt mehr. Bei `LIVEKIT_KEYS` stehen API-Key und
+   Secret noch einmal, getrennt durch `: `.
 
 5. **Zertifikat-Kopie** für den Relay-Dienst anlegen und den Hook einrichten, der sie
    nach jeder Verlängerung neu holt.
@@ -108,12 +123,12 @@ nicht am Server ausgeführt (Stand 13.12.2026). Ausführlich mit Prüfungen:
 
 6. **nginx einbinden.** Zwei Dateien: die Begrenzungen gehören in den `http`-Block
    (bei Debian und Ubuntu ist `/etc/nginx/conf.d/` dort eingebunden), die Seite in
-   `sites-available`. Meet bringt beides mit und hängt an keinem anderen Projekt.
+   `sites-available`. Meet bringt beides mit und hängt an keinem anderen Projekt. Die
+   Seite ersetzt die Übergangs-Seite aus Schritt 3.
 
    ```
    cp /opt/meet/deploy/nginx-meet-limits.conf /etc/nginx/conf.d/meet-limits.conf
    cp /opt/meet/deploy/nginx-meet.conf /etc/nginx/sites-available/meet-tnickel-ki.conf
-   ln -s /etc/nginx/sites-available/meet-tnickel-ki.conf /etc/nginx/sites-enabled/
    nginx -t && systemctl reload nginx
    ```
 
@@ -144,8 +159,12 @@ Was drinsteht und wie man es liest: Anleitung, Abschnitt „Protokoll lesen".
 
 ### Bekannte Grenze
 
-Der Relay-Dienst hört auf Port 5349 statt auf 443, weil 443 an nginx gehört. In
-Netzen, die nach außen nur Port 443 erlauben, kann der Beitritt deshalb scheitern.
+Der verschlüsselte Relay-Dienst wirkt auf dem Server nicht. LiveKit nennt ihn den
+Browsern immer unter Port 443, und der gehört nginx, das alle Seiten ausliefert. Der
+eingerichtete Port 5349 erreicht deshalb kein Browser. Ton und Bild laufen über die
+direkten Wege (7882 über UDP, 7881 über TCP) und über den Relay mit UDP (3478), von
+außen gemessen am 13.12.2026 über IPv4, IPv6 und TCP. In Netzen, die nach außen nur
+Port 443 erlauben, scheitert der Beitritt. Auswege stehen in der Anleitung, Schritt 5.
 
 ## Einstellungen
 
@@ -170,7 +189,7 @@ server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Bee
   app.js           Schnittstellen und Seiten
   meetings.js      Zeitfenster, Name, Meeting-Zahl
   scheduler.js     beendet Meetings zum Ablauf des Zeitraums
-  livekit.js       Räume anlegen, zählen, löschen, Token ausstellen
+  livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
   lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen
   logger.js        Protokoll mit Zeitstempel und Ebene
@@ -178,8 +197,11 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   app.js           Einstiegsseite, Meeting-Raum, Bedienung
   connection.js    Verbindungsqualität: Antwortzeit und Paketverlust lesen, bewerten, glätten
   tiles.js         rechnet Größe und Zahl der Kacheln für das Fenster
+  shortcuts.js     Tastaturkürzel: welche Taste bewirkt was
+  level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
   hintergrund.js   Hintergrund-Erkennung, eigenes Bündel, wird erst bei Bedarf geladen
+  copy.js          Link kopieren mit Bestätigung an der Schaltfläche
   chat.js, messages.js, rejoin.js, devices.js, admin-list.js, ui.js
                    die übrige Logik der Seiten, je Datei ohne Anzeige und im Node testbar
 public/            Einstiegsseite, Meeting-Raum, Verwaltung, Stylesheet

@@ -1,16 +1,89 @@
-// Die Verwaltungsseite: Anmeldung, Meeting anlegen, Link, Belegung, Beenden,
-// Abmelden – alles über die Seite selbst.
+// Die Verwaltungsseite: Anmeldung, Meeting anlegen, Link und „Meeting öffnen", Belegung,
+// Zeitraum ändern, Beenden, beendete ausblenden, Abmelden – alles über die Seite selbst.
 
+import { Connection } from './browser.mjs';
 import { ADMIN_PASSWORD } from './umgebung.mjs';
 import { sleep } from './helfer.mjs';
 
 export const title = 'Verwaltung';
+
+// Kontrastverhältnis zweier Farben (Rot, Grün, Blau), wie in raum.mjs
+function contrast(one, two) {
+    const luminance = ([red, green, blue]) => {
+        const lin = (value) => {
+            value /= 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue);
+    };
+    const [hell, dunkel] = [luminance(one), luminance(two)].sort((x, y) => y - x);
+    return (hell + 0.05) / (dunkel + 0.05);
+}
+const rgb = (color) => color.match(/[\d.]+/g).map(Number);
+
+// Farbwerte von Punkten der Seite, wie sie wirklich im Bild stehen: Die Seite wird als Bild
+// aufgenommen und im Browser selbst gelesen (das Bild geht als Adresse zurück in die Seite
+// und auf eine Zeichenfläche). Punkte in Bildschirmpunkten von links oben
+async function pixels(page, points) {
+    const { data } = await page.connection.send('Page.captureScreenshot', { format: 'png' });
+    return page.evaluate(`new Promise((resolve, reject) => {
+        const bild = new Image();
+        bild.onload = () => {
+            const flaeche = document.createElement('canvas');
+            flaeche.width = bild.width;
+            flaeche.height = bild.height;
+            const zeichnen = flaeche.getContext('2d');
+            zeichnen.drawImage(bild, 0, 0);
+            const masstab = bild.width / innerWidth;
+            resolve(${JSON.stringify(points)}.map(({ x, y }) => [...zeichnen.getImageData(Math.round(x * masstab), Math.round(y * masstab), 1, 1).data]));
+        };
+        bild.onerror = () => reject(new Error('Das Bild der Seite ließ sich nicht lesen'));
+        bild.src = 'data:image/png;base64,${data}';
+    })`);
+}
+
+// Klickt im Browser wirklich auf ein Element, das ein Meeting in einem neuen Tab öffnet, und
+// liest im neuen Tab nach: welche Adresse er zeigt und ob die Einstiegsseite des Meetings
+// dasteht. Dazu, ob der Tab ohne Verweis auf die Verwaltung ist (noopener). Der Tab wird
+// danach wieder geschlossen
+async function openedTab(page, browser, selector, url) {
+    // Die Liste kann länger sein als das Fenster: erst ins Bild holen, dann klicken
+    await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center' })`);
+    await page.click(selector);
+    const debug = `http://127.0.0.1:${browser.port}`;
+    let tab = null;
+    for (let attempt = 0; attempt < 50 && !tab; attempt++) {
+        const tabs = await fetch(`${debug}/json/list`).then((response) => response.json());
+        tab = tabs.find((candidate) => candidate.type === 'page' && candidate.url === url);
+        if (!tab) await sleep(200);
+    }
+    if (!tab) return { gefunden: false };
+    const connection = await Connection.open(tab.webSocketDebuggerUrl);
+    let inhalt = null;
+    for (let attempt = 0; attempt < 50 && !inhalt?.fertig; attempt++) {
+        inhalt = await connection
+            .send('Runtime.evaluate', {
+                expression: '({ fertig: document.readyState === "complete", einstiegsseite: !!document.getElementById("name-input"), ohneFenster: window.opener === null, adresse: location.href })',
+                returnByValue: true,
+            })
+            .then(({ result }) => result.value)
+            .catch(() => null);
+        if (!inhalt?.fertig) await sleep(200);
+    }
+    connection.close();
+    await fetch(`${debug}/json/close/${tab.id}`);
+    return { gefunden: true, ...inhalt };
+}
 
 export async function run({ env, t, check }) {
     const { page } = await t.openAdmin();
     const text = (selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`);
     const visible = (selector) => page.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return Boolean(el) && !el.hidden && el.getClientRects().length > 0; })()`);
     const row = (code) => `[...document.querySelectorAll('#meeting-rows tr')].find((el) => el.querySelector('.code')?.textContent === ${JSON.stringify(code)})`;
+    // Was ein Link zum Meeting am Ziel und im neuen Tab ausmacht: ein Verweis (A) auf den
+    // Pfad der Zahl, für einen neuen Tab, ohne Verweis zurück auf die Verwaltung
+    const linkOf = (expression) => page.evaluate(`(() => { const a = ${expression}; return a && { tag: a.tagName, href: a.getAttribute('href'), ziel: a.target, rel: a.rel, titel: a.title }; })()`);
+    const isMeetingLink = (link, path) => link?.tag === 'A' && link.href === path && link.ziel === '_blank' && /\bnoopener\b/.test(link.rel);
 
     check('ohne Anmeldung erscheint das Anmeldeformular', (await visible('#login-view')) && !(await visible('#dashboard')));
 
@@ -30,6 +103,9 @@ export async function run({ env, t, check }) {
     await page.click('#login-button');
     await page.waitFor(`!document.getElementById('dashboard').hidden`, { label: 'Verwaltung nach Anmeldung' });
     check('mit richtigem Passwort erscheint die Liste der Meetings', (await visible('#login-view')) === false && (await visible('#dashboard')) && (await visible('#meeting-rows')));
+    // Im ganzen Lauf haben frühere Gruppen schon Meetings angelegt: leer muss die Liste
+    // hier nicht sein. Das Häkchen ist von sich aus gesetzt
+    check('die Liste blendet Beendete von sich aus aus (Häkchen gesetzt)', (await page.evaluate(`document.getElementById('hide-ended').checked`)) === true);
     check('das Passwortfeld ist nach der Anmeldung leer', (await page.evaluate(`document.getElementById('login-pass').value`)) === '');
 
     await page.type('#meeting-title', 'Kundentermin');
@@ -38,8 +114,63 @@ export async function run({ env, t, check }) {
     const code = await text('#result-code');
     check('anlegen ergibt eine sechsstellige Zahl', /^\d{6}$/.test(code), code);
     check('anlegen zeigt den Link zur Meeting-Zahl', (await text('#result-link')) === `${env.baseUrl}/${code}`, await text('#result-link'));
+
+    // ─── Links zum Meeting ───
+    // Die Adresse, „Meeting öffnen" und die Zahl in der Liste führen zur Einstiegsseite
+    // dieses Meetings. Ihr Ziel ist der Pfad der Zahl; er steht in keiner Antwort des
+    // Servers (ganz unten folgt die Prüfung mit verstellter Antwort)
+    const adresse = await linkOf("document.getElementById('result-link')");
+    const oeffnen = await linkOf("document.getElementById('open-button')");
+    check('die Adresse und „Meeting öffnen" sind Links zum Pfad dieser Meeting-Zahl', isMeetingLink(adresse, `/${code}`) && isMeetingLink(oeffnen, `/${code}`), JSON.stringify({ adresse, oeffnen }));
+
     await page.waitFor(`${row(code)} !== undefined`, { label: 'neues Meeting in der Liste' });
     check('die Liste führt das neue Meeting als laufend', (await page.evaluate(`${row(code)}?.querySelector('.badge')?.textContent`)) === 'läuft');
+    const zahl = await linkOf(`${row(code)}.querySelector('.row-code a')`);
+    check('in der Liste ist die Zahl des laufenden Meetings ein Link, der das Meeting öffnet', isMeetingLink(zahl, `/${code}`) && zahl.titel === `Meeting ${code} öffnen`, JSON.stringify(zahl));
+
+    // ─── Lesbarkeit der Links ───
+    // Der Kontrast der beiden Text-Links (Adresse, Zahl in der Liste), gerechnet aus der
+    // Schriftfarbe, die der Browser angibt, und der Farbe, die im Bild der Seite neben der
+    // Schrift wirklich steht (die Karte ist durchscheinend, ihr Grund ist eine Mischung).
+    // Verlangt für Schrift dieser Größe: mindestens 4,5 : 1
+    const grundNeben = async (expression, seite) => {
+        const ort = await page.evaluate(`(() => {
+            const el = ${expression};
+            el.scrollIntoView({ block: 'center' });
+            const r = el.getBoundingClientRect();
+            const kasten = document.getElementById('create-result').getBoundingClientRect();
+            return {
+                farbe: getComputedStyle(el).color,
+                // Neben der Schrift, in derselben Zeile: dort steht der Grund der Schrift
+                x: ${seite === 'links' ? 'r.left - 4' : 'r.right + 10'},
+                y: r.top + r.height / 2,
+                imBild: r.top >= 0 && r.bottom <= innerHeight,
+                frei: ${seite === 'links' ? 'true' : 'r.right + 10 <= kasten.right - 20'},
+            };
+        })()`);
+        const [[red, green, blue, alpha]] = await pixels(page, [{ x: ort.x, y: ort.y }]);
+        return { ...ort, grund: [red, green, blue], alpha, verhaeltnis: contrast(rgb(ort.farbe), [red, green, blue]) };
+    };
+    const lesbar = [await grundNeben("document.getElementById('result-link')", 'rechts'), await grundNeben(`${row(code)}.querySelector('.row-code a')`, 'links')];
+    check(
+        'die Adresse und die Zahl in der Liste sind auf ihrer Fläche gut lesbar (mindestens 4,5 : 1, im Bild der Seite gemessen)',
+        lesbar.every((link) => link.imBild && link.frei && link.alpha === 255 && link.verhaeltnis >= 4.5),
+        JSON.stringify(lesbar),
+    );
+
+    // Ein Klick auf jeden der drei Links öffnet die Einstiegsseite des Meetings in einem
+    // neuen Tab; die Verwaltung bleibt im ersten Tab
+    const browser = t.members.find((member) => member.page === page).browser;
+    const einstieg = `${env.baseUrl}/${code}`;
+    const tabs = [];
+    for (const [name, selector] of [['„Meeting öffnen"', '#open-button'], ['die Adresse', '#result-link'], ['die Zahl in der Liste', `#meeting-rows a.code-link[href="/${code}"]`]]) {
+        const tab = await openedTab(page, browser, selector, einstieg);
+        tabs.push(tab);
+        check(`${name} öffnet die Einstiegsseite des Meetings in einem neuen Tab`, tab.gefunden && tab.fertig && tab.einstiegsseite && tab.adresse === einstieg, JSON.stringify(tab));
+    }
+    check('keiner der neuen Tabs hat einen Verweis auf die Verwaltung (noopener)', tabs.length === 3 && tabs.every((tab) => tab.ohneFenster), JSON.stringify(tabs));
+    await page.evaluate('window.scrollTo(0, 0)');
+    check('die Verwaltung bleibt beim Öffnen im ersten Tab', (await visible('#dashboard')) && (await page.evaluate('location.pathname')) === '/admin');
 
     await page.click('#copy-button');
     await sleep(400);
@@ -60,6 +191,49 @@ export async function run({ env, t, check }) {
     await page.waitFor(`(${row(code)}?.textContent ?? '').includes('1 / 5')`, { label: 'Belegung in der Liste', timeout: 25_000 });
     check('die Liste zeigt, wie viele gerade drin sind (1 / 5)', true);
 
+    // ─── Zeitraum ändern ───
+    // Ein laufendes Meeting wird verlängert. Die Person im Raum muss es ohne Neuladen
+    // erfahren: Sonst meldete ihre Seite zur alten Zeit „Das Meeting wird beendet…"
+    const roomTime = () => guest.page.evaluate(`document.getElementById('room-time').textContent`);
+    const beforeChange = await roomTime();
+    await page.evaluate(`${row(code)}.querySelector('button[title="Zeitraum ändern"]').click()`);
+    await page.waitFor(`document.getElementById('window-dialog').open`, { label: 'Fenster „Zeitraum ändern"' });
+    const opened = await page.evaluate(`({ anfangFest: document.getElementById('window-start').disabled, hinweis: document.getElementById('window-hinweis').textContent, felder: [document.getElementById('window-start').value.length, document.getElementById('window-end').value.length] })`);
+    check(
+        'Zeitraum ändern: das Fenster zeigt den laufenden Zeitraum, der Anfang eines laufenden Meetings steht fest',
+        opened.anfangFest === true && opened.felder.every((length) => length === 16) && opened.hinweis === 'Das Meeting läuft. Es lässt sich verlängern oder früher enden.',
+        JSON.stringify(opened),
+    );
+
+    // Unsinniger neuer Zeitraum: Die Erklärung steht im Fenster, es bleibt offen, nichts ändert sich
+    await page.evaluate(`(() => { document.getElementById('window-end').value = document.getElementById('window-start').value; document.getElementById('window-form').requestSubmit(); })()`);
+    await page.waitFor(`!document.getElementById('window-message').hidden`, { label: 'Erklärung zum neuen Zeitraum' });
+    check(
+        'Zeitraum ändern: ein unsinniger Zeitraum wird im Fenster erklärt und ändert nichts',
+        (await text('#window-message')) === 'Das Ende muss nach dem Anfang liegen.' && (await page.evaluate(`document.getElementById('window-dialog').open`)) && (await roomTime()) === beforeChange,
+        `${await text('#window-message')} / ${await roomTime()}`,
+    );
+
+    // Verlängern: bis 90 Minuten ab jetzt
+    const newEnd = await page.evaluate(`(() => {
+        const bis = new Date(Math.floor(Date.now() / 60000) * 60000 + 90 * 60000);
+        const pad = (number) => String(number).padStart(2, '0');
+        return (document.getElementById('window-end').value = bis.getFullYear() + '-' + pad(bis.getMonth() + 1) + '-' + pad(bis.getDate()) + 'T' + pad(bis.getHours()) + ':' + pad(bis.getMinutes()));
+    })()`);
+    const newEndClock = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(new Date(newEnd));
+    await page.evaluate(`document.getElementById('window-form').requestSubmit()`);
+    await page.waitFor(`!document.getElementById('window-dialog').open`, { label: 'Fenster nach dem Übernehmen zu' });
+    check('Zeitraum ändern: „Übernehmen" schließt das Fenster ohne Fehler', await page.evaluate(`document.getElementById('window-message').hidden`));
+    // In der Liste bleiben Uhrzeit und „Uhr" durch ein geschütztes Leerzeichen beisammen
+    await page.waitFor(`(${row(code)}?.textContent ?? '').includes(${JSON.stringify(`${newEndClock}\u00A0Uhr`)})`, { label: 'neuer Zeitraum in der Liste' });
+    check('die Liste zeigt den neuen Zeitraum', true);
+    await guest.page.waitFor(`/noch 1 h (29|30|31) min/.test(document.getElementById('room-time').textContent)`, { label: 'Gast: neues Ende in der Kopfzeile', timeout: 8000 });
+    check(
+        'Zeitraum ändern: die Person im Raum erfährt das neue Ende, ohne den Raum zu verlassen',
+        (await roomTime()).endsWith(`bis ${newEndClock}`) && (await guest.page.evaluate(`document.getElementById('overlay').hidden && !document.getElementById('room-view').hidden`)) && (await guest.page.evaluate(`document.getElementById('room-time').title`)).includes(`${newEndClock} Uhr`),
+        `${await roomTime()} / ${await guest.page.evaluate(`document.getElementById('room-time').title`)}`,
+    );
+
     await page.evaluate(`(() => {
         document.getElementById('meeting-title').value = 'Falscher Zeitraum';
         document.getElementById('meeting-start').value = '2027-01-01T10:00';
@@ -71,9 +245,24 @@ export async function run({ env, t, check }) {
 
     // Beenden fragt nach (confirm); der Test bejaht automatisch
     await page.evaluate(`${row(code)}.querySelector('.btn-danger').click()`);
-    await page.waitFor(`${row(code)}?.querySelector('.badge')?.textContent === 'beendet'`, { label: 'Meeting als beendet', timeout: 25_000 });
-    check('beenden markiert das Meeting in der Liste als beendet', true);
+    // Beendete sind standardmäßig ausgeblendet: Die Zeile verschwindet aus der Liste. Ist
+    // sie die einzige, steht unter der Tabelle, dass es ausgeblendete gibt
+    await page.waitFor(`${row(code)} === undefined`, { label: 'Meeting als beendet', timeout: 25_000 });
+    const hiddenNote = await page.evaluate(`({ versteckt: document.getElementById('meetings-empty').hidden, text: document.getElementById('meetings-empty').textContent, zeilen: document.querySelectorAll('#meeting-rows tr').length })`);
+    check(
+        'beenden nimmt das Meeting aus der Liste, beendete sind von sich aus ausgeblendet',
+        hiddenNote.zeilen > 0 || (!hiddenNote.versteckt && /^\d+ (beendetes Meeting ist|beendete Meetings sind) ausgeblendet\.$/.test(hiddenNote.text)),
+        JSON.stringify(hiddenNote),
+    );
+    await page.click('#hide-ended');
+    await page.waitFor(`${row(code)}?.querySelector('.badge')?.textContent === 'beendet'`, { label: 'beendetes Meeting eingeblendet' });
+    check('ohne Häkchen stehen beendete Meetings wieder in der Liste', true);
     check('ein beendetes Meeting hat keine Schaltfläche „Beenden" mehr', (await page.evaluate(`${row(code)}?.querySelectorAll('button').length`)) === 0);
+    check('ein beendetes Meeting zeigt seine Zahl als Text, ohne Link', (await page.evaluate(`${row(code)}?.querySelectorAll('a').length`)) === 0);
+    check('die Meldung über der Liste ist mit dem Meeting weg', (await page.evaluate(`document.getElementById('meetings-empty').hidden`)) === true);
+    await page.click('#hide-ended');
+    await page.waitFor(`${row(code)} === undefined`, { label: 'beendetes Meeting wieder ausgeblendet' });
+    check('das Häkchen blendet es wieder aus', true);
     await guest.page.waitFor(`document.getElementById('overlay-title').textContent === 'Dieses Meeting ist beendet'`, { label: 'Gast: Meeting beendet' });
     check('beenden trennt die Person im Raum', true);
 
@@ -158,13 +347,109 @@ export async function run({ env, t, check }) {
             rows: rows.length,
             rowsFit: rows.every(inView),
             buttonsFit: rows.filter((r) => r.querySelector('button')).every((r) => inView(r.querySelector('button'))),
+            // Auch die zweite Schaltfläche einer Zeile („Zeitraum" neben „Beenden") bleibt in der Breite
+            allButtonsFit: rows.every((r) => [...r.querySelectorAll('button')].every(inView)),
+            actions: rows.map((r) => [...r.querySelectorAll('.row-actions button')].map((button) => button.textContent)),
             // Für den Daumen: jede Schaltfläche mindestens 44 px hoch
-            buttonsBig: rows.filter((r) => r.querySelector('button')).every((r) => r.querySelector('button').getBoundingClientRect().height >= 44),
+            buttonsBig: rows.filter((r) => r.querySelector('button')).every((r) => [...r.querySelectorAll('button')].every((button) => button.getBoundingClientRect().height >= 44)),
+            // Dasselbe für die Zahl als Link: mindestens 44 px hoch und breit
+            codeLinks: rows.filter((r) => !r.classList.contains('status-ended')).map((r) => { const a = r.querySelector('.row-code a'); if (!a) return null; const box = a.getBoundingClientRect(); return { hoch: box.height, breit: box.width, imBild: inView(a) }; }),
         };
     })()`);
-    check('Verwaltung am Handy: Blöcke statt Tabelle, alles in der Breite', !phone.tooWide && phone.rows >= 1 && phone.rowsFit && phone.buttonsFit, JSON.stringify(phone));
+    check('Verwaltung am Handy: Blöcke statt Tabelle, alles in der Breite', !phone.tooWide && phone.rows >= 1 && phone.rowsFit && phone.buttonsFit && phone.allButtonsFit, JSON.stringify(phone));
+    check('Verwaltung am Handy: jede Zeile bietet „Zeitraum" und „Beenden" nebeneinander', phone.actions.some((labels) => labels.join() === 'Zeitraum,Beenden'), JSON.stringify(phone.actions));
     check('Verwaltung am Handy: die Schaltflächen sind mindestens 44 px hoch', phone.buttonsBig === true, JSON.stringify(phone));
+    check('Verwaltung am Handy: jedes nicht beendete Meeting zeigt die Zahl als Link, mindestens 44 px hoch und breit', phone.codeLinks.length >= 1 && phone.codeLinks.every((link) => link && link.hoch >= 44 && link.breit >= 44 && link.imBild), JSON.stringify(phone.codeLinks));
+
+    // Am Handy angelegt: Adresse, „Meeting öffnen" und „Link kopieren" bleiben in der Breite
+    // der Karte, die Schaltflächen sind mindestens 44 px hoch
+    await page.evaluate("document.getElementById('create-button').scrollIntoView({ block: 'center' })");
+    await page.type('#meeting-title', 'Am Handy');
+    await page.click('#create-button');
+    await page.waitFor(`!document.getElementById('create-result').hidden`, { label: 'Meeting am Handy angelegt' });
+    const handyKarte = await page.evaluate(`(() => {
+        const kasten = document.getElementById('create-result').getBoundingClientRect();
+        const innerhalb = (el) => { const r = el.getBoundingClientRect(); return r.left >= kasten.left && r.right <= kasten.right && r.right <= innerWidth; };
+        return {
+            zuBreit: document.documentElement.scrollWidth > innerWidth,
+            adresse: innerhalb(document.getElementById('result-link')),
+            oeffnen: innerhalb(document.getElementById('open-button')),
+            schaltflaechen: ['open-button', 'copy-button'].map((id) => ({ id, innerhalb: innerhalb(document.getElementById(id)), hoch: document.getElementById(id).getBoundingClientRect().height })),
+        };
+    })()`);
+    check('am Handy angelegt: Adresse und „Meeting öffnen" bleiben in der Breite der Karte, die Schaltflächen sind mindestens 44 px hoch', !handyKarte.zuBreit && handyKarte.adresse && handyKarte.oeffnen && handyKarte.schaltflaechen.every((flaeche) => flaeche.innerhalb && flaeche.hoch >= 44), JSON.stringify(handyKarte));
+    const handy = await text('#result-code');
     await page.setViewport(1280, 820);
+
+    // ─── Das Ziel der Links steht in keiner Antwort des Servers ───
+    // Hier verändert der Test die Antworten des Servers, bevor die Seite sie liest. Der
+    // Server der Testumgebung ist in Ordnung; die Seite soll aber auch einer verstellten
+    // Antwort nicht trauen. Erst nennt die Antwort eine fremde Adresse, dann eine Zahl, die
+    // keine Meeting-Zahl ist
+    await page.evaluate(`(() => {
+        const echt = window.fetch.bind(window);
+        window.__falsch = null;
+        window.fetch = async (adresse, einstellungen) => {
+            const antwort = await echt(adresse, einstellungen);
+            const art = window.__falsch;
+            if (!art || adresse !== '/api/admin/meetings') return antwort;
+            const daten = await antwort.json();
+            if ((einstellungen?.method ?? 'GET') === 'POST') {
+                window.__echteZahl = daten.meeting.code;
+                if (art === 'adresse') daten.meeting.url = 'https://boese.example/' + daten.meeting.code;
+                else daten.meeting.code = '12a456';
+            } else if (art === 'zahl') {
+                // Die Liste bekommt dieselbe falsche Zahl für dasselbe Meeting
+                for (const meeting of daten.meetings) if (meeting.code === window.__echteZahl) meeting.code = '12a456';
+            }
+            return new Response(JSON.stringify(daten), { status: antwort.status, headers: { 'Content-Type': 'application/json' } });
+        };
+    })()`);
+
+    await page.evaluate("window.__falsch = 'adresse'");
+    await page.evaluate("document.getElementById('meeting-title').scrollIntoView({ block: 'center' })");
+    await page.type('#meeting-title', 'Fremde Adresse');
+    await page.click('#create-button');
+    // Die verstellte Antwort muss wirklich angekommen sein, sonst beweist die Prüfung nichts
+    await page.waitFor("document.getElementById('result-link').textContent.startsWith('https://boese.example/')", { label: 'fremde Adresse kommt an' });
+    const fremd = await text('#result-code');
+    await page.waitFor(`${row(fremd)}?.querySelector('.row-code a')?.textContent === ${JSON.stringify(fremd)}`, { label: 'Meeting mit der fremden Adresse in der Liste' });
+    const verlegt = {
+        adresse: await linkOf("document.getElementById('result-link')"),
+        oeffnen: await linkOf("document.getElementById('open-button')"),
+        zahl: await linkOf(`${row(fremd)}.querySelector('.row-code a')`),
+    };
+    check(
+        'verstellte Antwort mit fremder Adresse: alle drei Links führen trotzdem nur zum Pfad der Meeting-Zahl',
+        [verlegt.adresse, verlegt.oeffnen, verlegt.zahl].every((link) => isMeetingLink(link, `/${fremd}`)),
+        JSON.stringify(verlegt),
+    );
+
+    await page.evaluate("window.__falsch = 'zahl'");
+    await page.type('#meeting-title', 'Falsche Zahl');
+    await page.click('#create-button');
+    await page.waitFor("document.getElementById('result-code').textContent === '12a456'", { label: 'falsche Zahl kommt an' });
+    await page.waitFor(`${row('12a456')} !== undefined`, { label: 'Zeile mit der falschen Zahl' });
+    const ohneZiel = await page.evaluate(`({
+        adresse: document.getElementById('result-link').getAttribute('href'),
+        oeffnen: document.getElementById('open-button').hidden && document.getElementById('open-button').getClientRects().length === 0,
+        zeile: { links: ${row('12a456')}.querySelectorAll('a').length, zahl: ${row('12a456')}.querySelector('.code').tagName },
+    })`);
+    check(
+        'verstellte Antwort ohne Meeting-Zahl: es gibt keinen Link, die Zahl bleibt Text und „Meeting öffnen" bleibt verborgen',
+        ohneZiel.adresse === null && ohneZiel.oeffnen && ohneZiel.zeile.links === 0 && ohneZiel.zeile.zahl === 'SPAN',
+        JSON.stringify(ohneZiel),
+    );
+    const falsch = await page.evaluate('window.__echteZahl');
+
+    // Aufräumen: die Antworten laufen wieder unverändert, die Meetings dieser Prüfungen enden
+    await page.goto(`${env.baseUrl}/admin`);
+    await page.waitFor('document.readyState === "complete"');
+    await env.login();
+    for (const meeting of [handy, fremd, falsch]) {
+        const ended = await env.api('POST', `/api/admin/meetings/${meeting}/end`);
+        if (!ended.ok) throw new Error(`Meeting ${meeting} der Link-Prüfungen ließ sich nicht beenden: ${ended.status} ${ended.text}`);
+    }
 
     await t.close(guest);
     await t.close({ page, browser: t.members.find((member) => member.page === page).browser });

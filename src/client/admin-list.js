@@ -24,3 +24,20 @@ export function sortMeetings(meetings) {
         return order * (sortTime(a) - sortTime(b));
     });
 }
+
+// Die Liste je nach Einstellung: Mit hideEnded bleiben beendete Meetings unberücksichtigt.
+// shown steht in der Reihenfolge der Eingabe (sortMeetings ordnet sie), hidden zählt die
+// Ausgeblendeten
+export function visibleMeetings(meetings, { hideEnded = false } = {}) {
+    const all = meetings || [];
+    const open = all.filter((meeting) => meeting.status !== 'ended');
+    return { shown: hideEnded ? open : [...all], hidden: hideEnded ? all.length - open.length : 0 };
+}
+
+// Das Ziel der Links, die ein Meeting öffnen: „Meeting öffnen" nach dem Anlegen und die
+// Zahl in der Liste. Nur eine echte Meeting-Zahl ergibt einen Pfad, sonst nichts. Die
+// Adresse steht nie in einer Antwort des Servers, der Link führt so immer auf dieser
+// Seite zur Einstiegsseite der Zahl
+export function meetingPath(code) {
+    return typeof code === 'string' && /^\d{6}$/.test(code) ? `/${code}` : '';
+}

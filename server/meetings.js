@@ -64,6 +64,20 @@ export function validateWindow({ startsAt, endsAt }, now = Date.now()) {
     return errors;
 }
 
+// Prüft einen geänderten Zeitraum. Was fehlt, behält seinen bisherigen Wert. Liefert die
+// gefundenen Fehlermeldungen. Ein laufendes Meeting lässt sich nicht auf später
+// verlegen: Die Leute sitzen schon darin; verlängern oder früher enden geht.
+export function validateWindowChange(meeting, { startsAt, endsAt } = {}, now = Date.now()) {
+    const given = [startsAt, endsAt].filter((value) => value !== undefined);
+    if (!given.length) return ['Bitte Anfang oder Ende des Meetings angeben.'];
+    if (given.some((value) => typeof value !== 'string')) return ['Bitte Anfang und Ende des Meetings angeben.'];
+
+    if (statusOf(meeting, now) === 'active' && startsAt !== undefined && Date.parse(startsAt) > now) {
+        return ['Ein laufendes Meeting lässt sich nicht auf später verlegen. Es lässt sich verlängern oder früher enden.'];
+    }
+    return validateWindow({ startsAt: startsAt ?? meeting.startsAt, endsAt: endsAt ?? meeting.endsAt }, now);
+}
+
 export function adminMeeting(meeting, baseUrl, now = Date.now()) {
     return {
         ...meeting,

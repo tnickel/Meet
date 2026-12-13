@@ -1,6 +1,7 @@
 import { request } from './api.js';
 import { $, formatClock, formatDateTime, icon, toLocalInputValue } from './ui.js';
-import { refreshDelay, sortMeetings } from './admin-list.js';
+import { refreshDelay, sortMeetings, visibleMeetings, meetingPath } from './admin-list.js';
+import { createCopier } from './copy.js';
 
 const MINUTE = 60_000;
 const STATUS_LABELS = { active: 'läuft', scheduled: 'geplant', ended: 'beendet' };
@@ -17,10 +18,20 @@ const createResult = $('#create-result');
 const resultCode = $('#result-code');
 const resultTime = $('#result-time');
 const resultLink = $('#result-link');
+const openButton = $('#open-button');
 const copyButton = $('#copy-button');
 const listMessage = $('#list-message');
 const rows = $('#meeting-rows');
 const emptyNote = $('#meetings-empty');
+// Der Schalter für beendete Meetings in der Liste
+const hideEnded = $('#hide-ended');
+// Das Fenster „Zeitraum ändern"
+const windowDialog = $('#window-dialog');
+const windowStart = $('#window-start');
+const windowEnd = $('#window-end');
+const windowHinweis = $('#window-hinweis');
+const windowMessage = $('#window-message');
+const windowSave = $('#window-save');
 
 let currentLink = '';
 let maxParticipants = 0;
@@ -143,43 +154,39 @@ createForm.addEventListener('submit', async (event) => {
     resultCode.textContent = meeting.code;
     resultTime.textContent = `${formatDateTime(meeting.startsAt)} bis ${formatDateTime(meeting.endsAt)}`;
     resultLink.textContent = meeting.url;
+    // Die Adresse und „Meeting öffnen" führen zur Einstiegsseite dieser Zahl. Beide öffnen
+    // sie in einem neuen Tab, die Verwaltung bleibt offen
+    const target = meetingPath(meeting.code);
+    setTarget(resultLink, target);
+    setTarget(openButton, target);
+    // „Meeting öffnen" ohne gültiges Ziel hätte keine Wirkung: dann bleibt es verborgen
+    openButton.hidden = !target;
     createResult.hidden = false;
     loadMeetings();
 });
 
-// Die laufende Bestätigung je Schaltfläche, damit ein zweiter Klick sie nicht
-// überdauert
-const confirmations = new WeakMap();
-
-// Kopiert den Link und bestätigt es zwei Sekunden lang an der Schaltfläche, die ihn
-// kopiert hat. Klappt das Kopieren nicht (etwa ohne HTTPS), ruft es fail auf
-async function copyWithFeedback(button, link, fail) {
-    try {
-        await navigator.clipboard.writeText(link);
-    } catch {
-        return fail();
-    }
-    clearTimeout(confirmations.get(button));
-    const before = button.innerHTML;
-    const title = button.title;
-    button.innerHTML = before.replace(icon('copy'), icon('check')).replace('Link kopieren', 'Link kopiert');
-    button.title = title.replace('Link kopieren', 'Link kopiert');
-    confirmations.set(
-        button,
-        setTimeout(() => {
-            button.innerHTML = before;
-            button.title = title;
-        }, 2000),
-    );
+// Setzt das Ziel eines Links, der ein Meeting öffnet. Ohne gültiges Ziel bleibt es kein
+// Link: lieber keiner als einer zur falschen Stelle
+function setTarget(link, target) {
+    if (target) link.href = target;
+    else link.removeAttribute('href');
 }
 
+// Die laufende Bestätigung je Schaltfläche, damit ein zweiter Klick sie nicht überdauert,
+// verwaltet der gemeinsame Kopierer (copy.js)
+const copy = createCopier();
+
 copyButton.addEventListener('click', () =>
-    copyWithFeedback(copyButton, currentLink, () =>
+    copy(copyButton, currentLink, () =>
         setText(createMessage, 'Das Kopieren wird vom Browser nicht unterstützt. Bitte den Link oben markieren und kopieren.'),
     ),
 );
 
 // ─── Meeting-Liste ──────────────────────────────────────────────────────────
+
+// Ein Hinweis, den der nächste erfolgreiche Ladelauf einmal unter die Liste schreibt
+// (etwa nach dem Ändern eines Zeitraums)
+let nextNote = '';
 
 async function loadMeetings() {
     const response = await request('GET', '/api/admin/meetings');
@@ -192,7 +199,9 @@ async function loadMeetings() {
         return scheduleRefresh();
     }
 
-    setText(listMessage, null);
+    // Ein Hinweis, der nach dem Ändern eines Zeitraums warten durfte, bis die Liste neu lädt
+    setText(listMessage, nextNote);
+    nextNote = '';
     maxParticipants = response.data.maxParticipants;
     lastMeetings = response.data.meetings;
     renderMeetings(lastMeetings);
@@ -216,18 +225,92 @@ function scheduleRefresh() {
 }
 
 function renderMeetings(meetings) {
-    rows.replaceChildren();
-    emptyNote.hidden = meetings.length > 0;
-    for (const meeting of sortMeetings(meetings)) rows.append(renderRow(meeting));
+    // Beendete stehen nur in der Liste, wenn das Häkchen sie verlangt
+    const { shown, hidden } = visibleMeetings(meetings, { hideEnded: hideEnded.checked });
+    rows.replaceChildren(...sortMeetings(shown).map(renderRow));
+    const note = !meetings.length
+        ? 'Noch keine Meetings angelegt.'
+        : hidden === 1
+          ? '1 beendetes Meeting ist ausgeblendet.'
+          : hidden
+            ? `${hidden} beendete Meetings sind ausgeblendet.`
+            : '';
+    emptyNote.textContent = note;
+    emptyNote.hidden = !note;
 }
 
-// Die Meeting-Zahl und daneben das Symbol, das den Link kopiert
-function cellCode(code, copyButton) {
+hideEnded.addEventListener('change', () => renderMeetings(lastMeetings));
+
+// ─── Zeitraum ändern ────────────────────────────────────────────────────────
+
+// Das Meeting, dessen Zeitraum im Fenster geändert wird
+let editing = null;
+
+function openWindowDialog(meeting) {
+    editing = meeting;
+    // Ein laufendes Meeting hat längst begonnen: Sein Anfang steht fest
+    windowStart.disabled = meeting.status === 'active';
+    windowStart.value = toLocalInputValue(new Date(meeting.startsAt));
+    windowEnd.value = toLocalInputValue(new Date(meeting.endsAt));
+    windowHinweis.textContent = {
+        active: 'Das Meeting läuft. Es lässt sich verlängern oder früher enden.',
+        ended: 'Die Zeit ist abgelaufen. Mit einem neuen Zeitraum wird das Meeting wieder geöffnet.',
+    }[meeting.status] ?? 'Das Meeting beginnt zu dem neuen Zeitpunkt.';
+    setText(windowMessage, null);
+    windowDialog.showModal();
+}
+
+$('#window-close').addEventListener('click', () => windowDialog.close());
+$('#window-cancel').addEventListener('click', () => windowDialog.close());
+
+windowDialog.addEventListener('close', () => {
+    editing = null;
+});
+
+windowDialog.querySelector('#window-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!editing) return;
+    const code = editing.code;
+    // Was nicht zu ändern ist (der Anfang eines laufenden Meetings), bleibt unverändert
+    const body = { endsAt: toIso(windowEnd.value) };
+    if (!windowStart.disabled) body.startsAt = toIso(windowStart.value);
+
+    windowSave.disabled = true;
+    setText(windowMessage, null);
+    const response = await request('PATCH', `/api/admin/meetings/${code}`, body);
+    windowSave.disabled = false;
+
+    // Die Sitzung ist abgelaufen
+    if (response.status === 401) {
+        windowDialog.close();
+        return showDashboard(false);
+    }
+    if (!response.ok) {
+        return setText(windowMessage, response.data?.error || 'Der Zeitraum konnte nicht geändert werden.');
+    }
+    windowDialog.close();
+    // Die Leute im Raum sollten das neue Ende sofort sehen. Sagt der Server, dass es nicht
+    // ankam, steht es nach dem Neuladen unter der Liste: Der nächste Beitritt liest es nach
+    if (response.data.informed === false) {
+        nextNote = 'Der Zeitraum ist geändert. Die Personen im Raum erfahren das neue Ende erst beim nächsten Beitritt.';
+    }
+    loadMeetings();
+});
+
+// Die Meeting-Zahl und daneben das Symbol, das den Link kopiert. Die Zahl ist ein Link:
+// Er öffnet die Einstiegsseite des Meetings in einem neuen Tab, so kommt man mit einem
+// Klick selbst hinein. Sein Ziel entsteht aus der Zahl (meetingPath), nie aus einer
+// Adresse in der Antwort des Servers
+function cellCode(meeting, copyButton) {
     const row = document.createElement('div');
     row.className = 'row-code';
-    const number = document.createElement('span');
-    number.className = 'table-secondary code';
-    number.textContent = code;
+    const number = document.createElement('a');
+    number.className = 'table-secondary code code-link';
+    number.textContent = meeting.code;
+    number.href = meetingPath(meeting.code);
+    number.target = '_blank';
+    number.rel = 'noopener';
+    number.title = `Meeting ${meeting.code} öffnen`;
     row.append(number, copyButton);
     return row;
 }
@@ -245,20 +328,22 @@ function renderRow(meeting) {
         return element;
     };
 
-    // Der Link steht nur beim Anlegen im Ergebnis. Zum späteren Einladen liegt er bei
-    // jedem laufenden und geplanten Meeting als Kopier-Symbol neben der Zahl
+    // Zum Einladen liegt der Link bei jedem laufenden und geplanten Meeting als Kopier-Symbol
+    // neben der Zahl; die Zahl selbst öffnet das Meeting (cellCode). Ein beendetes Meeting
+    // oder eines ohne gültige Zahl zeigt die Zahl als Text
+    const linkable = meeting.status !== 'ended' && Boolean(meetingPath(meeting.code));
     const copyRow = text('button', 'btn btn-secondary btn-small row-copy', '');
     copyRow.type = 'button';
     copyRow.title = 'Link kopieren';
     copyRow.setAttribute('aria-label', 'Link kopieren');
     copyRow.innerHTML = icon('copy');
     copyRow.addEventListener('click', () =>
-        copyWithFeedback(copyRow, meeting.url, () => setText(listMessage, `Das Kopieren wird vom Browser nicht unterstützt. Der Link lautet: ${meeting.url}`)),
+        copy(copyRow, meeting.url, () => setText(listMessage, `Das Kopieren wird vom Browser nicht unterstützt. Der Link lautet: ${meeting.url}`)),
     );
 
     const what = cell(
         text('strong', '', meeting.title || 'Ohne Titel'),
-        meeting.status === 'ended' ? text('span', 'table-secondary code', meeting.code) : cellCode(meeting.code, copyRow),
+        linkable ? cellCode(meeting, copyRow) : text('span', 'table-secondary code', meeting.code),
     );
 
     // Zeitraum in der Ortszeit des Browsers. Datum und Uhrzeit bleiben mit geschützten
@@ -272,12 +357,24 @@ function renderRow(meeting) {
             : `${glued(formatDateTime(meeting.startsAt))} bis ${glued(formatDateTime(meeting.endsAt))}`;
 
     const action = document.createElement('td');
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    // Den Zeitraum lässt sich ändern, solange die Verwaltung das Meeting nicht selbst
+    // beendet hat. Ein abgelaufenes lässt sich so wieder öffnen
+    if (!meeting.endedAt) {
+        const windowButton = text('button', 'btn btn-secondary btn-small', 'Zeitraum');
+        windowButton.type = 'button';
+        windowButton.title = 'Zeitraum ändern';
+        windowButton.addEventListener('click', () => openWindowDialog(meeting));
+        actions.append(windowButton);
+    }
     if (meeting.status !== 'ended') {
         const endButton = text('button', 'btn btn-danger btn-small', 'Beenden');
         endButton.type = 'button';
         endButton.addEventListener('click', () => endMeeting(meeting));
-        action.append(endButton);
+        actions.append(endButton);
     }
+    action.append(actions);
 
     const row = document.createElement('tr');
     row.className = `status-${meeting.status}`;

@@ -30,6 +30,19 @@ describe('MeetingStore', () => {
         assert.equal(reloaded.get('222222').endedAt, minutesFromNow(0));
     });
 
+    it('nimmt mit undefined ein Feld weg, auch aus der Datei', () => {
+        const file = newFile();
+        const store = new MeetingStore(file).load();
+        store.add(meetingData('123456', minutesFromNow(-90), minutesFromNow(-30), { closedAt: minutesFromNow(-30), endedAt: undefined }));
+        // Das Feld war nie in der Datei
+        assert.equal('endedAt' in new MeetingStore(file).load().get('123456'), false);
+
+        const reopened = store.update('123456', { endsAt: minutesFromNow(30), closedAt: undefined });
+        assert.equal('closedAt' in reopened, false);
+        assert.equal('closedAt' in new MeetingStore(file).load().get('123456'), false);
+        assert.equal(reopened.endsAt, minutesFromNow(30));
+    });
+
     it('hinterlässt keine temporäre Datei', () => {
         const file = newFile();
         new MeetingStore(file).load().add(meetingData('123456', minutesFromNow(0), minutesFromNow(10)));

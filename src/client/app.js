@@ -3,6 +3,9 @@ import { request } from './api.js';
 import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
 import { createConnectionMonitor, readMediaStats } from './connection.js';
 import { fitStrip, fitTiles } from './tiles.js';
+import { createCopier } from './copy.js';
+import { HELP, SHORTCUTS, keyLabel, matchShortcut } from './shortcuts.js';
+import { createLevelMeter, decibels, meterShare } from './level.js';
 import { CHAT_TOPIC, cleanChatText, createUnread, decodeChatMessage, encodeChatMessage } from './chat.js';
 import { connectErrorMessage, joinErrorMessage } from './messages.js';
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from './rejoin.js';
@@ -77,7 +80,11 @@ function showJoinError(message) {
 // ─── Meeting-Raum ───────────────────────────────────────────────────────────
 
 const roomView = $('#room-view');
+// Die Meeting-Zahl in der Kopfzeile ist eine Schaltfläche (Einladungslink kopieren)
 const roomCode = $('#room-code');
+const roomCodeValue = $('#room-code-value');
+// Die Leiste „noch allein im Raum" samt ihrer Schaltfläche
+const aloneHint = $('#alone-hint');
 const roomTime = $('#room-time');
 const roomPeople = $('#room-people');
 const connectionEl = $('#room-connection');
@@ -94,6 +101,8 @@ const chatBadge = $('#chat-badge');
 const chatHint = $('#chat-hinweis');
 const settingsDialog = $('#settings-dialog');
 const speakerField = $('#speaker-field');
+const leaveDialog = $('#leave-dialog');
+const keysDialog = $('#keys-dialog');
 const DEVICE_FIELDS = [
     ['audioinput', $('#mic-select')],
     ['videoinput', $('#camera-select')],
@@ -142,7 +151,8 @@ async function enterRoom(session, onConnectError = handleConnectError) {
     joinView.hidden = true;
     roomView.hidden = false;
     document.title = `Meeting ${meeting.code}`;
-    roomCode.textContent = meeting.code;
+    roomCodeValue.textContent = meeting.code;
+    roomCode.title = 'Einladungslink kopieren';
     updateClock();
     showOverlay({
         title: 'Verbindung wird hergestellt…',
@@ -167,6 +177,8 @@ async function enterRoom(session, onConnectError = handleConnectError) {
         return false;
     }
 
+    // Der Raum weiß sein Ende, etwa eines, das die Verwaltung inzwischen geändert hat
+    applyRoomEnd(current.metadata);
     autoRejoins = 0;
     hideOverlay();
     clearInterval(clockTimer);
@@ -344,6 +356,8 @@ function bindRoomEvents(current) {
         syncControls();
     });
     on(RoomEvent.ActiveSpeakersChanged, markSpeakers);
+    // Die Verwaltung hat den Zeitraum geändert: Das neue Ende gilt ab sofort
+    on(RoomEvent.RoomMetadataChanged, applyRoomEnd);
     on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
         if (topic === CHAT_TOPIC) receiveChatMessage(payload, participant);
     });
@@ -454,6 +468,17 @@ async function teardown() {
     hideOverlay();
     if (settingsDialog.open) settingsDialog.close();
     if (hintergrundDialog.open) hintergrundDialog.close();
+    if (leaveDialog.open) leaveDialog.close();
+    if (keysDialog.open) keysDialog.close();
+    // Die Leiste „noch allein" gehört zum Raum
+    aloneHint.hidden = true;
+    // Die Messung des Mikrofons endet mit dem Raum, dessen Spuren es nicht mehr gibt
+    stopMeter();
+    meterContext?.close().catch(() => {});
+    meterContext = null;
+    meterSource = null;
+    meterTrack = null;
+    meterAnalyser = null;
     // Die Kamera des Raums gibt es nicht mehr, ihre Erkennung damit auch nicht
     hintergrund.reset();
 }
@@ -508,7 +533,19 @@ function showRoom(visible) {
     if (!visible) document.title = 'Meeting beitreten';
 }
 
-$('#leave').addEventListener('click', resetToJoin);
+// ─── Verlassen ──────────────────────────────────────────────────────────────
+
+// Die Schaltfläche fragt zuerst nach: Ein versehentlicher Klick (etwa am Handy) soll
+// nicht aus dem Meeting werfen. „Bleiben" steht zuerst und hat den Fokus, Esc wirkt
+// wie „Bleiben".
+$('#leave').addEventListener('click', () => {
+    if (!leaveDialog.open) leaveDialog.showModal();
+});
+$('#leave-stay').addEventListener('click', () => leaveDialog.close());
+$('#leave-confirm').addEventListener('click', async () => {
+    leaveDialog.close();
+    await resetToJoin();
+});
 
 // ─── Kacheln ────────────────────────────────────────────────────────────────
 
@@ -524,7 +561,7 @@ function addTile(participant) {
         <div class="tile">
             <video class="tile-video" autoplay playsinline muted></video>
             <div class="tile-avatar" aria-hidden="true"></div>
-            <div class="tile-label"><span class="tile-name"></span><span class="tile-mic"></span></div>
+            <div class="tile-label"><span class="tile-name"></span><span class="tile-you" hidden>Du</span><span class="tile-mic"></span></div>
         </div>`;
     const el = slot.firstElementChild;
     const tile = {
@@ -535,6 +572,8 @@ function addTile(participant) {
         video: el.querySelector('.tile-video'),
         avatar: el.querySelector('.tile-avatar'),
         name: el.querySelector('.tile-name'),
+        // Das „Du" an der eigenen Kachel
+        you: el.querySelector('.tile-you'),
         mic: el.querySelector('.tile-mic'),
     };
     // Das eigene Bild spiegeln, wie man es von Spiegeln kennt
@@ -557,6 +596,7 @@ function addScreenTile(participant) {
         <div class="tile tile-screen">
             <video class="tile-video" autoplay playsinline muted></video>
             <div class="tile-label"><span class="tile-name"></span></div>
+            <button class="icon-button screen-fullscreen" type="button" title="Vollbild" aria-label="Vollbild" aria-pressed="false"></button>
         </div>`;
     const el = slot.firstElementChild;
     const tile = {
@@ -566,8 +606,22 @@ function addScreenTile(participant) {
         screen: true,
         video: el.querySelector('.tile-video'),
         name: el.querySelector('.tile-name'),
+        fullscreen: el.querySelector('.screen-fullscreen'),
     };
     tile.name.textContent = `${participant.name || 'Gast'} · Bildschirm`;
+
+    // Vollbild des geteilten Bilds: über die Schaltfläche oder einen Doppelklick aufs Bild.
+    // Der Browser verlangt dafür einen Klick des Nutzers
+    tile.fullscreen.innerHTML = icon('expand');
+    if (document.fullscreenEnabled) {
+        tile.fullscreen.addEventListener('click', () => toggleFullscreen(slot));
+        slot.addEventListener('dblclick', (event) => {
+            if (!event.target.closest('button')) toggleFullscreen(slot);
+        });
+    } else {
+        // Etwa der Safari auf dem iPhone: Er kennt Vollbild nur für Videos
+        tile.fullscreen.hidden = true;
+    }
     // Die Kachel folgt dem Seitenverhältnis des geteilten Bilds, damit sie es ohne
     // Ränder umschließt (siehe style.css, --bildbreite und --bildhoehe)
     tile.video.addEventListener('resize', () => {
@@ -582,6 +636,32 @@ function addScreenTile(participant) {
     layoutTiles();
     return tile;
 }
+
+// Zeigt die Zelle des geteilten Bilds auf dem ganzen Bildschirm oder beendet das
+// Vollbild wieder. Verweigert der Browser es, sagt ein kurzer Hinweis Bescheid, statt
+// dass nichts geschieht
+async function toggleFullscreen(slot) {
+    try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await slot.requestFullscreen();
+    } catch {
+        showNotice('Vollbild ist hier nicht möglich.');
+    }
+}
+
+// Die Schaltflächen folgen dem Zustand, auch wenn das Vollbild anders endet (Esc) oder
+// die Zelle aus dem Vollbild größer und kleiner wird
+document.addEventListener('fullscreenchange', () => {
+    for (const tile of tiles.values()) {
+        if (!tile.screen) continue;
+        const on = document.fullscreenElement === tile.slot;
+        tile.fullscreen.setAttribute('aria-pressed', String(on));
+        tile.fullscreen.innerHTML = icon(on ? 'collapse' : 'expand');
+        tile.fullscreen.title = on ? 'Vollbild beenden' : 'Vollbild';
+        tile.fullscreen.setAttribute('aria-label', tile.fullscreen.title);
+    }
+    layoutTilesSettled();
+});
 
 // Gleicht eine Kachel mit dem Zustand des Teilnehmers ab: Bild an, wenn die Kamera
 // an ist, sonst Anfangsbuchstabe; Mikrofon-Symbol nach Stummschaltung.
@@ -599,6 +679,8 @@ function renderTile(tile, participant) {
 
     const name = participant.name || 'Gast';
     tile.name.textContent = name;
+    // An der eigenen Kachel steht „Du"
+    tile.you.hidden = !participant.isLocal;
     tile.avatar.textContent = [...name][0].toUpperCase();
     const microphone = participant.getTrackPublication(Track.Source.Microphone);
     tile.el.classList.toggle('muted', !microphone || microphone.isMuted);
@@ -675,7 +757,22 @@ function markSpeakers(speakers) {
 function syncPeople() {
     const count = 1 + (room?.remoteParticipants.size || 0);
     roomPeople.innerHTML = `${icon('users')}<span>${count} / ${maxParticipants}</span>`;
+    // Wer allein ist, weiß oft nicht, wie die anderen beitreten: Die Leiste sagt es und
+    // kopiert den Link
+    aloneHint.hidden = count > 1;
 }
+
+// ─── Einladungslink ─────────────────────────────────────────────────────────
+
+// Der Link, mit dem andere beitreten: diese Seite mit ausgefüllter Meeting-Zahl
+const inviteLink = () => `${location.origin}/${meeting.code}`;
+const copy = createCopier();
+
+// Klappt das Kopieren nicht (etwa ohne HTTPS), steht der Link da, um ihn abzuschreiben
+const showLink = () => showBanner(`Kopieren wird vom Browser nicht unterstützt. Der Link lautet: ${inviteLink()}`);
+
+$('#alone-copy').addEventListener('click', (event) => copy(event.currentTarget, inviteLink(), showLink));
+roomCode.addEventListener('click', () => copy(roomCode, inviteLink(), showLink));
 
 // ─── Schaltflächen ──────────────────────────────────────────────────────────
 
@@ -704,6 +801,20 @@ const CONTROL_ENTRIES = [
     [controls.camera, Track.Source.Camera],
     [controls.screen, Track.Source.ScreenShare],
 ];
+// Das Tastaturkürzel jeder Bediensache (Kennungen aus shortcuts.js)
+const SHORTCUT_OF = {
+    [Track.Source.Microphone]: 'mic',
+    [Track.Source.Camera]: 'camera',
+    [Track.Source.ScreenShare]: 'screen',
+};
+
+// Die Tasten der Kürzel als Text. Am Mac heißen sie ⌘ statt Strg
+const MAC = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+const KEYS = Object.fromEntries([HELP, ...SHORTCUTS].map((shortcut) => [shortcut.id, keyLabel(shortcut, { mac: MAC })]));
+// Hinweise auf Kürzel gibt es nur auf Geräten mit Tastatur (Feld hasKeyboard); der Zweck
+// einer Schaltfläche als Hinweis: dort mit Kürzel, sonst nur der Zweck
+const hasKeyboard = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+const hint = (purpose, id) => (hasKeyboard ? `${purpose} · ${KEYS[id]}` : purpose);
 
 function syncControls() {
     for (const [button, source] of CONTROL_ENTRIES) {
@@ -719,8 +830,8 @@ function syncControls() {
         button.querySelector('.control-icon').innerHTML = icon(on ? onIcon : offIcon);
         button.querySelector('.control-label').textContent = on ? onLabel : offLabel;
         // Der Hinweis beim Daraufzeigen nennt dasselbe wie die Aufschrift, die in
-        // schmalen Fenstern fehlt
-        button.title = on ? onLabel : offLabel;
+        // schmalen Fenstern fehlt, und dazu das Tastaturkürzel
+        button.title = hint(on ? onLabel : offLabel, SHORTCUT_OF[source]);
     }
 }
 syncControls();
@@ -765,6 +876,67 @@ for (const [button, source] of CONTROL_ENTRIES) {
 // kennen keine Bildschirmfreigabe
 if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') controls.screen.hidden = true;
 
+// ─── Tastaturkürzel ─────────────────────────────────────────────────────────
+// shortcuts.js kennt die Kürzel und ihre Tasten. Hinweise darauf gibt es nur auf Geräten
+// mit Tastatur: Am Handy gibt es kein Daraufzeigen, und die Übersicht wäre nutzlos.
+
+$('#toggle-chat').title = hint('Chat', 'chat');
+$('#leave').title = hint('Meeting verlassen', 'leave');
+$('#keys-open').hidden = !hasKeyboard;
+
+// Die Übersicht: zu jeder Sache ihre Tasten
+$('#keys-list').replaceChildren(
+    ...[HELP, ...SHORTCUTS].map((shortcut) => {
+        const row = document.createElement('div');
+        const purpose = document.createElement('dt');
+        purpose.textContent = shortcut.label;
+        const keys = document.createElement('dd');
+        // „Strg + Umschalt + B" sind drei Tasten, „?" eine
+        for (const key of KEYS[shortcut.id].split(' + ')) {
+            const element = document.createElement('kbd');
+            element.textContent = key;
+            keys.append(element);
+        }
+        row.append(purpose, keys);
+        return row;
+    }),
+);
+$('#keys-open').addEventListener('click', () => {
+    settingsDialog.close();
+    keysDialog.showModal();
+});
+$('#keys-close').addEventListener('click', () => keysDialog.close());
+
+// Was ein Kürzel auslöst: die Schaltfläche der Sache, als wäre sie angeklickt
+function runShortcut(id) {
+    if (id === 'help') return keysDialog.showModal();
+    if (id === 'fullscreen') {
+        const screen = [...tiles.values()].find((tile) => tile.screen);
+        if (screen && !screen.fullscreen.hidden) return screen.fullscreen.click();
+        return;
+    }
+    const buttons = { mic: controls.mic, camera: controls.camera, screen: controls.screen, chat: $('#toggle-chat'), leave: $('#leave') };
+    // Was dieser Browser nicht kann, ist nicht zu haben (etwa Bildschirm teilen am Handy)
+    if (buttons[id] && !buttons[id].hidden) buttons[id].click();
+}
+
+const CHAT_KEYS = SHORTCUTS.find((shortcut) => shortcut.id === 'chat');
+
+document.addEventListener('keydown', (event) => {
+    // Gehaltene Tasten wiederholen sich; ein halb getipptes Zeichen (etwa mit einer
+    // Toten Taste) gehört nicht hierher
+    if (event.repeat || event.isComposing) return;
+    // Im Chat-Feld gilt weiterhin das Kürzel des Chats: Es schließt ihn dann
+    const target = event.target === chatInput && event.code === CHAT_KEYS.code ? null : event.target;
+    const id = matchShortcut({ ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, code: event.code, target });
+    if (!id || !room || roomView.hidden) return;
+    // Ein offenes Fenster oder ein Hinweis über allem hat den Vorrang, Esc schließt es
+    if (!overlayEl.hidden || document.querySelector('dialog[open]')) return;
+    // Sonst nähme der Browser die Taste für sich: Strg + D etwa merkte er als Lesezeichen
+    event.preventDefault();
+    runShortcut(id);
+});
+
 // ─── Chat ───────────────────────────────────────────────────────────────────
 
 $('#toggle-chat').addEventListener('click', () => setChatOpen(chatEl.hidden));
@@ -806,6 +978,11 @@ function setChatOpen(open) {
         unread.reset();
         updateChatBadge();
         chatInput.focus();
+    } else if (chatEl.contains(document.activeElement)) {
+        // Stand der Fokus im Chat (etwa in seinem Feld), kommt er zur Chat-Schaltfläche:
+        // Ein Verborgenes darf ihn nicht behalten, sonst gälten die Tastaturkürzel nicht
+        // mehr, bis jemand klickt (am 13.12.2026 im Browser-Test gesehen)
+        $('#toggle-chat').focus();
     }
 }
 
@@ -990,14 +1167,17 @@ hintergrundFile.addEventListener('change', async () => {
 
 // ─── Geräte, Hinweise, Restzeit ─────────────────────────────────────────────
 
+// Das Gerätefenster öffnen. Die Messung des Mikrofons beginnt noch im Klick (siehe startMeter)
 $('#toggle-settings').addEventListener('click', async () => {
     if (settingsDialog.open) return;
+    startMeter();
     await fillDeviceSelects();
     // Ein zweiter Klick, während die Geräteliste lädt, würde das Fenster doppelt öffnen
-    if (settingsDialog.open || !room) return;
+    if (settingsDialog.open || !room) return stopMeter();
     settingsDialog.showModal();
 });
 $('#settings-close').addEventListener('click', () => settingsDialog.close());
+settingsDialog.addEventListener('close', stopMeter);
 
 // Füllt die Auswahllisten mit Mikrofon, Kamera und Lautsprecher. Namen zeigen die
 // Browser erst, nachdem der Zugriff erlaubt wurde. Findet der Browser kein Gerät (je
@@ -1028,11 +1208,118 @@ for (const [kind, select] of DEVICE_FIELDS) {
     });
 }
 
+// ─── Mikrofon-Anzeige ───────────────────────────────────────────────────────
+// Zeigt im Gerätefenster, ob das Mikrofon etwas aufnimmt: ein Balkenfeld und ein Satz
+// dazu. Gemessen wird die Spur des Mikrofons, wie sie zum Meeting geht; level.js rechnet
+// daraus die Aussteuerung.
+
+const micBars = $('#mic-bars');
+const micState = $('#mic-state');
+const micEnable = $('#mic-enable');
+// Zahl der Balken des Felds (in style.css: ab dem 17. gelb, ab dem 22. rot)
+const MIC_BARS = 24;
+const micBarElements = [];
+for (let index = 0; index < MIC_BARS; index += 1) {
+    const bar = document.createElement('span');
+    bar.setAttribute('aria-hidden', 'true');
+    micBars.append(bar);
+    micBarElements.push(bar);
+}
+const MIC_TEXTS = {
+    laut: 'Das Mikrofon nimmt etwas auf.',
+    still: 'Das Mikrofon ist still. Sprich einmal, um die Anzeige zu sehen.',
+    aus: 'Das Mikrofon ist ausgeschaltet.',
+    kein: 'Kein Mikrofon in Gebrauch. Bitte die Freigabe im Browser prüfen.',
+};
+const levelMeter = createLevelMeter();
+
+// Die Messung (Web Audio): ein Analyse-Knoten an der Spur des Mikrofons
+let meterContext = null;
+let meterSource = null;
+let meterTrack = null;
+let meterAnalyser = null;
+let meterSamples = null;
+let meterTimer = null;
+// Das Mikrofon war aus oder fehlte: Die nächste Messung beginnt ohne alte Werte
+let meterIdle = false;
+
+function stopMeter() {
+    clearInterval(meterTimer);
+    meterTimer = null;
+}
+
+// Setzt Satz, Zähler und Balken des Felds. Der Satz wechselt nur, wenn ein anderer
+// fällig ist: Ein Vorlesegerät soll ihn nicht bei jeder Messung erneut ansagen
+function setMicState(text, { share = 0, loud = false, enable = false, valuetext = loud ? 'nimmt auf' : 'still' } = {}) {
+    if (micState.textContent !== text) micState.textContent = text;
+    micEnable.hidden = !enable;
+    micBars.setAttribute('aria-valuenow', String(Math.round(share * 100)));
+    micBars.setAttribute('aria-valuetext', valuetext);
+    const lit = Math.round(share * MIC_BARS);
+    micBarElements.forEach((bar, index) => bar.classList.toggle('lit', index < lit));
+}
+
+function meterTick() {
+    const publication = local()?.getTrackPublication(Track.Source.Microphone);
+    const track = publication && !publication.isMuted ? publication.track : null;
+    const streamTrack = track?.mediaStreamTrack;
+    if (!streamTrack || streamTrack.readyState !== 'live') {
+        // Stumm geschaltet oder gar kein Mikrofon: Da läuft nichts, was zu messen wäre
+        meterIdle = true;
+        return publication?.isMuted
+            ? setMicState(MIC_TEXTS.aus, { enable: true, valuetext: 'ausgeschaltet' })
+            : setMicState(MIC_TEXTS.kein, { valuetext: 'kein Mikrofon' });
+    }
+    if (meterIdle) {
+        meterIdle = false;
+        levelMeter.reset();
+    }
+    if (streamTrack !== meterTrack) {
+        // Ein anderes Mikrofon oder eine neue Spur (etwa nach „Erneut versuchen")
+        try {
+            meterSource?.disconnect();
+            meterSource = meterContext.createMediaStreamSource(new MediaStream([streamTrack]));
+            meterAnalyser = meterContext.createAnalyser();
+            meterAnalyser.fftSize = 1024;
+            meterSamples = new Float32Array(meterAnalyser.fftSize);
+            meterSource.connect(meterAnalyser);
+            meterTrack = streamTrack;
+        } catch {
+            meterContext = null;
+        }
+    }
+    if (!meterContext) return setMicState('Die Anzeige ist in diesem Browser nicht möglich.', { valuetext: 'unbekannt' });
+    meterAnalyser.getFloatTimeDomainData(meterSamples);
+    const { peak, loud } = levelMeter.push(decibels(meterSamples));
+    setMicState(loud ? MIC_TEXTS.laut : MIC_TEXTS.still, { share: meterShare(peak), loud });
+}
+
+// Beginnt die Messung für das öffnende Gerätefenster. Der Klang-Kontext entsteht noch im
+// Klick: Manche Browser starten ihn sonst nicht
+function startMeter() {
+    levelMeter.reset();
+    meterIdle = true;
+    if (!meterContext) {
+        try {
+            meterContext = new (window.AudioContext || window.webkitAudioContext)();
+        } catch {
+            meterContext = null;
+        }
+    }
+    meterContext?.resume?.().catch(() => {});
+    stopMeter();
+    meterTimer = setInterval(meterTick, 100);
+    meterTick();
+}
+
+micEnable.addEventListener('click', () => controls.mic.click());
+
 // Wozu ein Hinweis-Balken gehört: hideBanner mit Angabe nimmt nur den Balken dieser
 // Sache weg, nicht einen, der inzwischen etwas anderes meldet
 const BANNER_DEVICES = 'geraete';
 const BANNER_CONNECTION = 'verbindung';
 const BANNER_AUDIO = 'ton';
+const BANNER_NOTICE = 'hinweis';
 
 function showBanner(text, action = null, kind = '') {
     bannerEl.replaceChildren();
@@ -1058,7 +1345,21 @@ function hideBanner(kind = '') {
     bannerEl.replaceChildren();
 }
 
-function showOverlay({ title, text = '', busy = false, actions = [] }) {
+// Ein Balken, der nach einer Weile von selbst verschwindet. Zeigte die Stelle inzwischen
+// etwas anderes, bleibt das stehen: Der Balken gehört dann nicht mehr dieser Sache
+let noticeTimer = null;
+function showNotice(text, ms = 5000) {
+    showBanner(text, null, BANNER_NOTICE);
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => hideBanner(BANNER_NOTICE), ms);
+}
+
+// kind: wozu der Hinweis gehört (etwa 'ende'), damit ein anderer Vorgang ihn gezielt
+// wegnehmen kann
+function showOverlay({ title, text = '', busy = false, actions = [], kind = '' }) {
+    // Ein Hinweis über allem macht die Rückfrage vor dem Verlassen gegenstandslos
+    if (leaveDialog.open) leaveDialog.close();
+    overlayEl.dataset.kind = kind;
     $('#overlay-title').textContent = title;
     $('#overlay-text').textContent = text;
     $('#overlay-spinner').hidden = !busy;
@@ -1080,7 +1381,28 @@ function showOverlay({ title, text = '', busy = false, actions = [] }) {
 
 function hideOverlay() {
     overlayEl.hidden = true;
+    overlayEl.dataset.kind = '';
     $('#overlay-actions').replaceChildren();
+}
+
+// Das Ende des Meetings steht im Raum selbst (seine Metadaten): Die Verwaltung kann den
+// Zeitraum ändern, etwa ein laufendes Meeting verlängern. Die Seite liest ihn beim
+// Betreten und bei jeder Änderung (RoomMetadataChanged). Sonst meldete sie zur alten
+// Zeit „Das Meeting wird beendet…", obwohl das Meeting weiterläuft
+function applyRoomEnd(metadata) {
+    let endsAt;
+    try {
+        endsAt = Date.parse(JSON.parse(metadata || '{}')?.endsAt);
+    } catch {
+        // Nicht lesbar: Das Ende vom Beitritt gilt weiter
+        return;
+    }
+    if (!Number.isFinite(endsAt) || endsAt === Date.parse(meeting.endsAt)) return;
+
+    meeting.endsAt = new Date(endsAt).toISOString();
+    updateClock();
+    // Läuft das Meeting nach einer Verlängerung weiter, darf die Ansage vom Ende nicht stehen bleiben
+    if (Date.parse(meeting.endsAt) > Date.now() && overlayEl.dataset.kind === 'ende') hideOverlay();
 }
 
 function updateClock() {
@@ -1094,7 +1416,7 @@ function updateClock() {
     roomTime.classList.toggle('urgent', remaining <= URGENT_MS);
     roomTime.title = `Das Meeting endet am ${formatDateTime(meeting.endsAt)}`;
     // Der Server trennt das Meeting zum Zeitpunkt; bis dahin schon mal Bescheid geben
-    if (remaining <= 0 && overlayEl.hidden) showOverlay({ title: 'Das Meeting wird beendet…', busy: true });
+    if (remaining <= 0 && overlayEl.hidden) showOverlay({ title: 'Das Meeting wird beendet…', busy: true, kind: 'ende' });
 }
 
 // ─── Verbindungsqualität ────────────────────────────────────────────────────

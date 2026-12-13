@@ -25,14 +25,25 @@ const MEASURE = `(() => {
         bar: rect(document.querySelector('.controls')),
         buttons: shown('.controls .control').map(rect),
         tiles: [...document.querySelectorAll('#tiles .tile')].map(rect),
+        // Das Namensschild jeder Kachel, in derselben Reihenfolge wie die Kacheln
+        labels: [...document.querySelectorAll('#tiles .tile')].map((tile) => rect(tile.querySelector('.tile-label'))),
+        // Die Leiste „noch allein im Raum" (null, wenn sie nicht steht) samt ihrer Schaltfläche
+        alone: document.getElementById('alone-hint').hidden ? null : rect(document.getElementById('alone-hint')),
+        aloneButton: document.getElementById('alone-hint').hidden ? null : rect(document.getElementById('alone-copy')),
+        fullscreen: (() => { const el = document.querySelector('.screen-fullscreen'); return el && !el.hidden ? rect(el) : null; })(),
     };
 })()`;
+
+// Liegt das eine Rechteck [links, oben, Breite, Höhe] ganz im anderen? (Eine Rundungsdifferenz
+// von einem Pixel ist erlaubt)
+const inside = ([x, y, w, h], [ox, oy, ow, oh]) => x >= ox - 1 && y >= oy - 1 && x + w <= ox + ow + 1 && y + h <= oy + oh + 1;
+// Überdecken sich zwei Rechtecke?
+const overlaps = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
 
 // Prüft eine Messung und sammelt, was nicht passt
 function problems(m, { minTile }) {
     const [width, height] = m.viewport;
     const [sx, sy, sw, sh] = m.stage;
-    const inside = ([x, y, w, h], [ox, oy, ow, oh]) => x >= ox - 1 && y >= oy - 1 && x + w <= ox + ow + 1 && y + h <= oy + oh + 1;
     const issues = [];
     if (m.scale !== 1) issues.push('die Seite ist breiter als das Fenster (Maßstab ' + m.scale + ')');
     if (m.page[0] > width) issues.push('die Seite ist ' + m.page[0] + ' px breit bei ' + width + ' px Fenster');
@@ -40,6 +51,15 @@ function problems(m, { minTile }) {
         if (x < sx - 1 || y < sy - 1 || x + w > sx + sw + 1 || y + h > sy + sh + 1) issues.push(`eine Kachel ragt über die Bühne (Kachel ${[x, y, w, h]}, Bühne ${m.stage}, Fenster ${m.viewport})`);
         if (Math.min(w, h) < minTile) issues.push(`eine Kachel ist zu klein (${w}×${h})`);
         if (w === 0 || h === 0) issues.push('eine Kachel hat keine Fläche');
+    }
+    // Das Namensschild (Name, „Du", Mikrofon-Symbol) bleibt auch auf kleinen Kacheln in seiner
+    m.labels.forEach((label, index) => {
+        if (m.tiles[index] && !inside(label, m.tiles[index])) issues.push(`ein Namensschild ragt über seine Kachel (Schild ${label}, Kachel ${m.tiles[index]})`);
+    });
+    if (m.alone) {
+        if (!inside(m.alone, [0, 0, width, height])) issues.push('die Leiste „noch allein" ragt aus dem Fenster');
+        // Sie steht zwischen Bild und Bedienleiste, statt eines von beiden zu überdecken
+        if (overlaps(m.alone, m.stage) || overlaps(m.alone, m.bar)) issues.push('die Leiste „noch allein" überdeckt Bild oder Bedienung');
     }
     const header = m.header.slice().sort((a, b) => a[0] - b[0]);
     header.forEach((item, index) => {
@@ -74,15 +94,20 @@ export async function run({ env, t, check }) {
             const m = await measure();
             const failed = [];
             if (m.tiles.length !== count) failed.push(`${m.tiles.length} Kacheln statt ${count}`);
+            // Die Leiste „noch allein" steht genau dann, wenn eine Person allein ist
+            if (count === 1 && !m.alone) failed.push('allein im Raum fehlt der Hinweis');
+            if (count > 1 && m.alone) failed.push('der Hinweis „noch allein" steht, obwohl mehrere im Raum sind');
             for (const issue of problems(m, { minTile: 40 })) failed.push(issue);
             if (failed.length) failures.set(label(w, h, phone), [...(failures.get(label(w, h, phone)) ?? []), ...failed.map((issue) => `${count} Personen: ${issue}`)]);
         }
         if (count > 1) {
-            // Die letzte Person geht über die Schaltfläche; ihre Seite wartet dann auf der
-            // Einstiegsseite (unten kommt sie zurück)
+            // Die letzte Person geht über die Schaltfläche und die Rückfrage; ihre Seite
+            // wartet dann auf der Einstiegsseite (unten kommt sie zurück)
             const leavingMember = crowd[count - 1];
             await leavingMember.page.evaluate(`document.getElementById('leave').click()`);
-            await leavingMember.page.waitFor(`!document.getElementById('join-view').hidden`, { label: `${leavingMember.page.name}: zurück auf der Einstiegsseite` });
+            await leavingMember.page.waitFor(`document.getElementById('leave-dialog').open`, { label: `${leavingMember.page.name}: Rückfrage vor dem Verlassen` });
+            await leavingMember.page.evaluate(`document.getElementById('leave-confirm').click()`);
+            await leavingMember.page.waitFor(`!document.getElementById("join-view").hidden`, { label: `${leavingMember.page.name}: zurück auf der Einstiegsseite` });
             await page.setViewport(1280, 820);
         }
     }
@@ -108,6 +133,12 @@ export async function run({ env, t, check }) {
         const failed = problems(m, { minTile: 40 });
         if (m.tiles.length !== 6) failed.push(`${m.tiles.length} Kacheln statt 6 (Bild und fünf Kameras)`);
         const screen = m.tiles.find(([, , tw, th]) => Math.abs(tw / th - 16 / 9) < 0.02 && tw > 200);
+        if (!screen) failed.push('das geteilte Bild hat nicht 16:9');
+        if (m.alone) failed.push('der Hinweis „noch allein" steht, obwohl fünf im Raum sind');
+        // Die Schaltfläche „Vollbild" sitzt im geteilten Bild und überdeckt nicht sein Namensschild
+        if (!m.fullscreen) failed.push('die Schaltfläche „Vollbild" fehlt am geteilten Bild');
+        else if (screen && !inside(m.fullscreen, screen)) failed.push('die Schaltfläche „Vollbild" ragt aus dem geteilten Bild');
+        if (m.fullscreen && screen && m.labels[0] && overlaps(m.fullscreen, m.labels[0])) failed.push('die Schaltfläche „Vollbild" überdeckt das Namensschild');
         if (!screen) failed.push('das geteilte Bild hat nicht 16:9');
         check(`Geteilter Bildschirm ${label(w, h, phone)}: Bild und fünf Kameras vollständig`, failed.length === 0, failed.slice(0, 4).join('; '));
     }
@@ -155,6 +186,32 @@ export async function run({ env, t, check }) {
     check('Chat am Handy: er deckt die Bühne über die ganze Breite', cover.chat === cover.fenster, JSON.stringify(cover));
     await page.setViewport(1280, 820);
     await page.click('#chat-close');
-
     for (const member of crowd) await t.close(member);
+
+    // ─── Handy, allein im Raum ───
+    // Ein echtes Touch-Gerät (Berührung statt Maus): Die Leiste „noch allein" muss zwischen
+    // Bild und Bedienung passen, für den Daumen 44 px hoch sein. Kürzel gibt es dort nicht
+    const finn = await t.enter('Finn', meeting.code, { phone: true });
+    const f = finn.page;
+    await f.waitFor('!document.getElementById("alone-hint").hidden', { label: 'Finn ist allein im Raum' });
+    const alone = await f.evaluate(MEASURE);
+    check(
+        'Handy hochkant, allein im Raum: Hinweis und „Link kopieren" passen zwischen Bild und Bedienung',
+        Boolean(alone.alone) && problems(alone, { minTile: 40 }).length === 0 && alone.aloneButton[3] >= 44,
+        JSON.stringify({ leiste: alone.alone, schaltflaeche: alone.aloneButton, buehne: alone.stage, bedienung: alone.bar }),
+    );
+    const touch = await f.evaluate(`({ zweck: document.getElementById('toggle-screen').title, verlassen: document.getElementById('leave').title, uebersicht: document.getElementById('keys-open').hidden, du: !document.querySelector('#tiles .tile.local .tile-you').hidden, kopiert: Boolean(document.querySelector('#room-code .icon')?.getClientRects().length), zahlHoch: Math.round(document.getElementById('room-code').getBoundingClientRect().height) })`);
+    check(
+        'am Handy: Hinweise ohne Tastaturkürzel, keine Übersicht, das „Du" steht da, die Zahl in der Kopfzeile trifft der Daumen',
+        touch.zweck === 'Bildschirm teilen' && touch.verlassen === 'Meeting verlassen' && touch.uebersicht === true && touch.du === true && touch.kopiert === false && touch.zahlHoch >= 44,
+        JSON.stringify(touch),
+    );
+    await f.setViewport(844, 390, { phone: true });
+    await sleep(500);
+    const flat = await f.evaluate(MEASURE);
+    check('Handy quer, allein im Raum: alles bleibt im Bild, auch mit der Leiste', Boolean(flat.alone) && problems(flat, { minTile: 40 }).length === 0, JSON.stringify({ leiste: flat.alone, buehne: flat.stage, bedienung: flat.bar, kacheln: flat.tiles }));
+    await f.click('#alone-copy');
+    await f.waitFor(`document.getElementById('alone-copy').textContent.includes('Link kopiert')`, { label: 'Handy: Link kopiert' });
+    check('am Handy kopiert „Link kopieren" den Link', (await f.evaluate('window.__meetE2E.kopie')) === `${env.baseUrl}/${meeting.code}`, await f.evaluate('window.__meetE2E.kopie'));
+    await t.close(finn);
 }

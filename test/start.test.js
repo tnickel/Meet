@@ -123,6 +123,17 @@ describe('Startskript (server/index.js)', () => {
         assert.equal(fs.existsSync(dataDir), false);
     });
 
+    it('startet nicht mit einem verstümmelten Passwort-Hash und sagt, woran es liegt', async () => {
+        const port = await freePort();
+        const dataDir = tempDir('meet-start-') + '-hash';
+        // So sieht der Hash aus, nachdem Docker Compose alles nach einem $ ersetzt hat
+        const { state } = start({ port, dataDir, overrides: { ADMIN_PASSWORD_HASH: 'scrypt13107281' } });
+        await state.exited;
+        assert.equal(state.code, 1);
+        assert.match(state.err, /Meet kann nicht starten:\n {2}- ADMIN_PASSWORD_HASH hat nicht die Form .*einfache Anführungszeichen/);
+        assert.equal(fs.existsSync(dataDir), false);
+    });
+
     it('schreibt einen Absturz mit Aufrufverlauf ins Protokoll und endet', async () => {
         const port = await freePort();
         const { state } = start({

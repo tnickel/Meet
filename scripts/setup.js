@@ -30,9 +30,10 @@ LIVEKIT_PUBLIC_URL=ws://localhost:7880
 LIVEKIT_API_KEY=devkey
 LIVEKIT_API_SECRET=meet-local-dev-secret-meet-local-dev-secret
 
-# Admin-Zugang
+# Admin-Zugang. Der Hash steht in einfachen Anführungszeichen: Docker Compose ersetzt
+# sonst alles nach einem $ durch leer (siehe deploy/.env.server.example)
 ADMIN_USER=admin
-ADMIN_PASSWORD_HASH=${adminHash}
+ADMIN_PASSWORD_HASH='${adminHash}'
 SESSION_SECRET=${crypto.randomBytes(48).toString('base64url')}
 `;
 
