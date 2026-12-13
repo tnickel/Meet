@@ -6,8 +6,8 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 
 **Stand: 13.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 296 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 280
+mit 315 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 307
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests).
@@ -88,7 +88,8 @@ kann niemand mehr beitreten und ein laufendes Meeting endet auch nicht von selbs
 Die 6-stellige Zahl ist ein Türöffner, kein Passwort: Wer die Zahl kennt und einen
 Namen angibt, kommt rein, solange das Meeting läuft und Platz ist. Geschützt wird das
 über die Zeit (die Zahl gilt nur im Zeitraum) und über die Begrenzung der Versuche:
-Bei einer Million möglicher Zahlen sind 20 Versuche je Minute und Adresse wenig.
+Bei einer Million möglicher Zahlen sind 26 Versuche je Minute und Adresse wenig – 20
+Beitritte und sechs verschiedene Zahlen über die Zustandsprüfung der Einstiegsseite.
 
 Das Passwort der Verwaltung ist der einzige echte Schlüssel im Programm, und es ließe
 sich erraten, wenn jemand nur oft genug probiert. Deshalb muss nach drei Fehlern je
@@ -133,8 +134,8 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 296 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (280 Prüfungen), rund 8 Minuten
+npm test            # 315 Tests von Backend und Browser-Logik, wenige Sekunden
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (307 Prüfungen), rund 9 Minuten
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
 
@@ -159,12 +160,12 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 
 | Gruppe | prüft unter anderem |
 |---|---|
-| Einstiegsseite | Zahl eintippen und einfügen, jede Ablehnung mit ihrer Erklärung, die Adressen |
+| Einstiegsseite | Zahl eintippen und einfügen, jede Ablehnung mit ihrer Erklärung, die Adressen, den Punkt mit dem Zustand des Meetings (grün, rot mit Anfangszeit, grau), den Wechsel auf grün von selbst, die Begrenzung bei zu vielen verschiedenen Zahlen, das Laden über eine gedrosselte Leitung (gesperrte Schaltfläche, kein Neuladen durch Enter, das Getippte bleibt) |
 | Meeting-Raum | Ton und Bild in beide Richtungen, Mikrofon und Kamera aus und an, Bildschirm teilen mit Ton (beenden per Schaltfläche und über die Browser-Leiste), Vollbild des geteilten Bilds, Chat, Tastaturkürzel, die Rückfrage vor dem Verlassen, den Hinweis wenn man allein im Raum ist, Wiederkommen, Seite neu laden. Dazu am Bildschirm ausgerechnet, ob weiße Schrift auf den Schaltflächen lesbar ist (mindestens 4,5 : 1) |
 | Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? |
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
-| Verwaltung | Anmeldung, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
+| Verwaltung | Anmeldung, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
 | Anordnung am Bildschirm | 1 bis 5 Personen in elf Fenstergrößen vom Handy bis zum großen Bildschirm, ohne und mit geteiltem Bildschirm: nichts ragt über die Bühne. Dazu das Handy hochkant und quer, allein im Raum |
 
 Kommt im Browser eine Meldung an, steht im Lauf-Ordner (siehe unten) in
@@ -211,6 +212,14 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 ![Verwaltung mit angelegtem Meeting](bilder/verwaltung.png)
 
 - Der Titel ist nur in der Verwaltung sichtbar, Gäste sehen ihn nie.
+- **Wer vor dem Anfang anklopfte:** Hat jemand versucht beizutreten, bevor das Meeting
+  begann, steht bei diesem Meeting unter der Zahl eine gelbe Zeile: „Vor Beginn versucht:
+  Anna Schmidt (2×, zuletzt 18:49 Uhr), Ben Schneider (18:49 Uhr)". Sie bleibt stehen,
+  auch wenn das Meeting inzwischen läuft oder vorbei ist, und verschwindet mit dem
+  Meeting. Es stehen höchstens zehn Namen darin, in der Reihenfolge des ersten Versuchs;
+  waren es mehr Personen, steht am Ende, wie viele Versuche es insgesamt waren. So siehst
+  du, wen du erwarten kannst, wenn du später beginnst als geplant. Dieselben Versuche
+  stehen im Protokoll des Servers (siehe [Protokoll lesen](#protokoll-lesen)).
 - Wie Datum und Uhrzeit im Formular aussehen, bestimmt die Spracheinstellung des Browsers.
 - **Zeitraum ändern** („Zeitraum" in der Zeile): ein Fenster zeigt „Von" und „Bis".
   - Ein laufendes Meeting lässt sich verlängern oder früher enden; sein Anfang steht
@@ -235,7 +244,8 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 - Am Handy steht alles untereinander, und die Liste zeigt jedes Meeting als eigenen
   Block mit „Beenden" rechts daneben. Ebenso in Fenstern unter etwa 1200 Pixel Breite
   (etwa ein halber Bildschirm): Dort passt die Tabelle nicht in ihre Karte, und „Beenden"
-  läge sonst hinter einer Bildlaufleiste.
+  läge sonst hinter einer Bildlaufleiste. Die gelbe Zeile mit den Wartenden bekommt dort
+  eine eigene Zeile über die ganze Breite, unter den Schaltflächen.
 
 ### Ins Meeting einsteigen (Gäste)
 
@@ -248,6 +258,30 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 
 Die Zahl lässt sich auch einfügen, mit Leerzeichen („483 921") oder mit Text davor
 („Zahl: 123456"): die Seite übernimmt daraus die sechs Ziffern.
+
+**Der Punkt unter der Überschrift sagt sofort, wie es um das Meeting steht**, ohne
+„Teilnehmen" zu drücken:
+
+| Punkt | Was dort steht | Bedeutung |
+|---|---|---|
+| grün | „Das Meeting ist geöffnet." | „Teilnehmen" führt hinein |
+| rot | „Das Meeting beginnt am So., 13.12., 20:24 Uhr." | Es hat noch nicht begonnen. Die Uhrzeit ist der geplante Anfang |
+| grau | „Dieses Meeting ist beendet." | Es ist vorbei |
+| grau | „Kein Meeting mit dieser Zahl gefunden." | Zu der Zahl gibt es kein Meeting |
+
+Die Zeile erscheint, sobald sechs Ziffern im Feld stehen, beim Öffnen eines Links also
+sofort. Die Seite fragt den Zustand danach alle 15 Sekunden neu ab, solange sie offen
+und im Vordergrund ist, und nach jedem abgelehnten Versuch: Wer auf der Seite wartet,
+sieht den Punkt von selbst auf grün wechseln, sobald das Meeting beginnt. Am Handy quer
+weicht dafür der Einleitungssatz über der Zeile, damit „Teilnehmen" im Bild bleibt.
+Kommt der Server auf die Abfrage nicht zurück, bleibt stehen, was zuletzt galt.
+
+Bis das Programm der Seite geladen ist, bleibt „Teilnehmen" grau, und es steht darunter,
+dass die Seite noch lädt. Name und Zahl kann man schon eintippen; wird die Schaltfläche
+nach längerem Warten nicht frei, die Seite einmal neu laden. Früher lud jeder Klick vorher
+die Seite neu. Auf einer sehr langsamen Leitung – am 13.12.2026 über ein VPN mit 2 bis
+4 KB in der Sekunde – begann der Download damit jedes Mal von vorn, und niemand kam
+hinein. nginx liefert die Programmdatei außerdem gepackt aus (654 KB werden zu 178 KB).
 
 Wer die Freigabe ablehnt, kommt trotzdem ins Meeting, nur ohne Bild und Ton, und sieht
 oben einen Hinweis mit „Erneut versuchen". Nach der Freigabe im Browser (Schloss-Symbol
@@ -403,6 +437,7 @@ ohne und mit geteiltem Bildschirm.
 - Der Chat legt sich über die ganze Breite der Bühne; die Leiste unten bleibt frei.
 - Einstieg und Anmeldung passen im Querformat (Fenster bis 540 Pixel hoch) ohne Blättern
   auf den Bildschirm, auch mit einem Hinweis wie „Kein Meeting mit dieser Zahl gefunden."
+  und mit der Zeile zum Zustand des Meetings (dafür weicht dort der Einleitungssatz).
 - Die Schaltflächen (Leiste, Schließen-Kreuze, „Beenden" in der Verwaltung) sind am Handy
   mindestens 44 Pixel groß, genug für einen Daumen. Ebenso die Meeting-Zahl oben und
   „Link kopieren", wenn man allein im Raum ist.
@@ -485,28 +520,32 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 |---|---|---|
 | Personen je Meeting | höchstens 5. Die 6. Person bekommt „Dieses Meeting ist voll" | `MAX_PARTICIPANTS` in `.env` (2 bis 5) |
 | Dauer eines Meetings | 5 Minuten bis 24 Stunden | `server/config.js` (`limits`) |
-| Vor dem Anfang | kein Beitritt, die Meldung nennt den Anfang | – |
+| Vor dem Anfang | kein Beitritt, die Meldung nennt den Anfang. Wer es versucht, steht mit Namen im Protokoll und in der Verwaltung bei diesem Meeting (siehe „Name") | – |
 | Nach dem Ende | kein Beitritt, alle werden getrennt (der Server prüft jede Sekunde) | – |
 | Nach „Beenden" in der Verwaltung | bleibt beendet, auch gegen „Zeitraum ändern" | – |
 | Zeitraum ändern | laufend: nur verlängern oder früher enden; geplant und abgelaufen: frei verlegen, mit denselben Grenzen wie beim Anlegen | `server/meetings.js` (`validateWindowChange`) |
 | Geplante und laufende Meetings zusammen | höchstens 50 | `server/config.js` (`limits`) |
-| Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert | – |
+| Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert. Eine Ausnahme: Wer vor dem Anfang eines Meetings anklopft, wird bei diesem Meeting festgehalten – höchstens zehn Namen mit erster und letzter Uhrzeit und Zahl der Versuche, dazu die Gesamtzahl der Versuche. Sichtbar nur in der Verwaltung und im Protokoll, weg mit dem Meeting | `EARLY_VISITOR_LIMIT` in `server/meetings.js` (`recordEarlyVisit`) |
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht, wird nicht gespeichert | – |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
+| Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
 | Anmeldeversuche | je Adresse (bei IPv6: je Adressblock) 3 Versuche frei; schlagen 3 fehl, Wartezeit von 30 Sekunden, jeder weitere Fehler verdoppelt sie, höchstens 15 Minuten. Auch gleichzeitige Anfragen ändern daran nichts. Für alle Adressen zusammen: 10 Versuche aus 3 Adressen in einer Viertelstunde pausieren die Anmeldung für alle, ebenfalls 15 Minuten. nginx lässt zudem höchstens 6 je Minute und Adresse durch | `server/lockout.js` (`LOGIN_LOCK` steht in `server/app.js`), `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Wo das Backend erreichbar ist | nur auf dem eigenen Server (localhost), von außen nur über nginx | `HOST` in `.env` |
 | Dauer der Anmeldung | 8 Stunden | `server/config.js` (`limits`) |
 | Aufbewahrung in der Liste | beendete Meetings verschwinden nach 30 Tagen | `server/config.js` (`limits`) |
 
 Aus der Antwort beim Beitritt ist ablesbar, ob es eine Zahl überhaupt gibt („beginnt am …"
-statt „Kein Meeting mit dieser Zahl gefunden."). Geschützt ist das nur über die Zahl der
-Versuche: 20 je Minute und Adresse. Rechnung für jemanden, der unaufhörlich von einer
-Adresse aus rät: Bei einem einstündigen Meeting findet er dessen Zahl mit etwa 0,1 %
-Wahrscheinlichkeit, nach hundert solchen Meetings mit rund 11 %. Im Protokoll fällt er
-als lange Folge von „unbekannte Zahl"-Zeilen auf. Mit vielen Adressen zugleich ginge es
-schneller.
+statt „Kein Meeting mit dieser Zahl gefunden."). Dasselbe sagt die Zustandsprüfung der
+Einstiegsseite (`/api/meetings/<Zahl>`, ohne Anmeldung): Sie nennt Zustand, Anfang und
+Ende des Meetings, nie den Titel und nie, wer wartete. Geschützt ist beides nur über die
+Zahl der Versuche: 20 Beitritte je Minute und Adresse, dazu von derselben Adresse sechs
+verschiedene Zahlen je Minute über die Zustandsprüfung. Rechnung für jemanden, der
+unaufhörlich von einer Adresse aus rät: Bei einem einstündigen Meeting findet er dessen
+Zahl mit etwa 0,16 %, nach hundert solchen Meetings mit rund 14 %. Im Protokoll fällt er
+als lange Folge von „unbekannte Zahl"-Zeilen und „Zustandsabfrage ausgebremst" auf. Mit
+vielen Adressen zugleich ginge es schneller.
 
 ## Auf dem Server einrichten
 
@@ -731,15 +770,29 @@ Ubuntu ist dafür der Ordner `/etc/nginx/conf.d/` vorgesehen. Die Seite kommt wi
 anderen nach `sites-available`. Sie ersetzt die Übergangs-Seite aus Schritt 3; deren
 Verlinkung bleibt bestehen, und der Block für Port 80 ist derselbe geblieben.
 
-Vorher die Übergangs-Seite aufheben, dann die beiden Dateien kopieren und nginx neu
-laden:
+Vorher die Übergangs-Seite aufheben, dann die Protokolldatei anlegen, die beiden Dateien
+kopieren und nginx neu laden:
 
 ```
 cp /etc/nginx/sites-available/meet-tnickel-ki.conf /tmp/meet-uebergang.conf
+install -o www-data -g adm -m 0640 /dev/null /var/log/nginx/meet_access.log
 cp /opt/meet/deploy/nginx-meet-limits.conf /etc/nginx/conf.d/meet-limits.conf
 cp /opt/meet/deploy/nginx-meet.conf /etc/nginx/sites-available/meet-tnickel-ki.conf
 nginx -t && systemctl reload nginx
 ```
+
+Die Datei bringt zwei Dinge mit, die für Meet anders sind als die Vorgabe des Servers:
+
+- **Ein eigenes Zugriffsprotokoll**, `/var/log/nginx/meet_access.log`: Adresse, Zeitpunkt,
+  Art und Pfad der Anfrage, Status, Größe, Herkunftsseite und Browser – aber ohne Cookies
+  und ohne den Teil hinter dem Fragezeichen der Adresse. Die Vorgabe in `/etc/nginx/nginx.conf`
+  schreibt die Cookies mit, auch das Anmelde-Cookie der Verwaltung, und in der Adresse der
+  Signalisierung steckt das Zugangstoken. Die Datei legt nginx nicht selbst an, sie steht
+  deshalb in den Befehlen: Würde nginx sie anlegen, könnte jeder Benutzer des Servers sie
+  lesen. Wie die anderen wird sie nach 14 Tagen überschrieben.
+- **Gepackte Auslieferung** von Seiten, Stylesheet, Schnittstelle und Programmdatei. Die
+  Vorgabe des Servers packt nur HTML. Die Programmdatei der Einstiegsseite hat 654 KB,
+  gepackt 178 KB.
 
 Meldet `nginx -t` einen Fehler, nginx hängt sonst auch beim nächsten Neuladen durch ein
 anderes Projekt daran. Die Übergangs-Seite zurückholen und die Begrenzungen entfernen,
@@ -770,6 +823,8 @@ dass Meet antwortet.
 | `docker compose ps` | `livekit` und `app` stehen auf „Up", `app` auf „(healthy)" |
 | `docker compose logs --tail=50 livekit`, danach `docker compose logs --tail=50 app` | keine Zeile von Meet mit `FEHLER` in den ersten Spalten; die letzte `INFO`-Zeile lautet „Meet läuft auf …" |
 | `curl -s https://meet.tnickel-ki.de/api/health` | `{"ok":true}` |
+| `curl -s -o /dev/null -w '%{size_download} Bytes, %{http_code}\n' -H 'Accept-Encoding: gzip' https://meet.tnickel-ki.de/js/app.bundle.js` | unter 200000 Bytes und `200`: Die Programmdatei kommt gepackt an (ungepackt sind es 653997 Bytes) |
+| In der Verwaltung angemeldet haben, danach `grep -c meet_session /var/log/nginx/meet_access.log` und `grep -c 'access_token=' /var/log/nginx/meet_access.log` | beides `0`: Das Zugriffsprotokoll von Meet enthält weder das Anmelde-Cookie noch Zugangstoken |
 | `https://meet.tnickel-ki.de/admin` im Browser | die Anmeldung erscheint, anmelden klappt |
 | Meeting anlegen, in einem zweiten Fenster beitreten | das eigene Bild ist zu sehen, im ersten Fenster das des anderen |
 | Mit dem Handy über Mobilfunk beitreten (nicht im heimischen WLAN) | Bild und Ton kommen an. Das zeigt, dass 7881 und 7882 wirklich von außen offen sind |
@@ -855,9 +910,10 @@ Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
 ```
 2026-12-13T13:00:02.105+01:00 INFO    Meet läuft auf https://meet.tnickel-ki.de (Port 3005)
 2026-12-13T13:03:41.870+01:00 INFO    Meeting 269382 angelegt
-2026-12-13T13:04:05.123+01:00 WARNUNG Beitritt abgelehnt: Das Meeting hat noch nicht begonnen. (269382, 203.0.113.9)
+2026-12-13T13:04:05.123+01:00 WARNUNG Beitritt abgelehnt: Das Meeting hat noch nicht begonnen (269382, geplant 13.12. um 13:30 Uhr, Anna Schmidt versuchte es um 13:04 Uhr, 203.0.113.9)
 2026-12-13T13:04:40.310+01:00 WARNUNG Anmeldung für diese Adresse pausiert: Wartezeit 30 Sekunden nach 3 Fehlversuchen (203.0.113.9)
 2026-12-13T13:04:59.001+01:00 INFO    Beitritt 269382 von 203.0.113.9
+2026-12-13T13:05:12.480+01:00 WARNUNG Zustandsabfrage ausgebremst: zu viele verschiedene Zahlen in einer Minute (475110, 203.0.113.9)
 2026-12-13T13:10:14.551+01:00 FEHLER  Beitritt 269382 fehlgeschlagen (LiveKit nicht erreichbar): Error: fetch failed
 ```
 
@@ -868,8 +924,14 @@ Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
 | `FEHLER` | etwas ist schiefgegangen: der Meeting-Server ist nicht erreichbar, ein Raum ließ sich nicht beenden, ein unerwarteter Fehler. Der Aufrufverlauf steht eingerückt in den Folgezeilen |
 
 - Die Zeit ist Mitteleuropäische Zeit, mit Hundertstel-Sekunden.
-- **Namen stehen nie im Protokoll**, nur Meeting-Zahl, Adresse und Uhrzeit. Zum Zuordnen
-  genügt das.
+- **Namen stehen nur an einer Stelle im Protokoll:** wenn jemand vor dem Anfang eines
+  Meetings anklopft. Die Zeile nennt den Namen, die geplante Anfangszeit und den Zeitpunkt
+  des Versuchs. So siehst du beim späteren Beginn, wer schon gewartet hat. In allen anderen
+  Zeilen stehen nur Meeting-Zahl, Adresse und Uhrzeit. Zum Zuordnen genügt das.
+- `Zustandsabfrage ausgebremst` meldet eine Adresse, die in einer Minute den Zustand von
+  mehr als sechs verschiedenen Zahlen wissen wollte (oder mehr als 30-mal insgesamt
+  fragte). Eine lange Folge solcher Zeilen von einer Adresse heißt: Jemand rät Zahlen. Die
+  Zeile sagt nicht, ob es das Meeting zu der gefragten Zahl gibt.
 - Jeder abgelehnte Anmeldeversuch steht als `WARNUNG Anmeldung fehlgeschlagen` mit der
   Adresse. Beginnt danach eine Wartezeit, steht sie in der nächsten Zeile; rät jemand aus
   mehreren Adressen, folgt `Anmeldung pausiert für alle`. Name und Passwort stehen nie
@@ -885,6 +947,22 @@ Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
   Zusatz „– weitere derartige Meldungen dieser Adresse in dieser Minute unterdrückt".
   Sonst könnte jemand mit einem Strom sinnloser Anfragen die Spuren eines echten
   Angriffs aus dem Protokoll drängen. Echte Fehler (`FEHLER`) sind nie betroffen.
+
+**Das Zugriffsprotokoll von nginx für Meet** liegt in `/var/log/nginx/meet_access.log`
+(seit dem 13.12.2026 in einem eigenen Format, siehe [Schritt 6](#6-nginx-einbinden)). Jede
+Zeile nennt Adresse, Zeitpunkt, Art und Pfad der Anfrage, Antwort, Größe, Herkunftsseite
+und Browser:
+
+```
+203.0.113.9 - - [13/Dec/2026:13:04:05 +0100] "POST /api/join HTTP/1.1" 409 46 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) …"
+203.0.113.9 - - [13/Dec/2026:13:05:12 +0100] "GET /rtc HTTP/1.1" 101 20102 "https://meet.tnickel-ki.de/269382" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) …"
+```
+
+Darin stehen keine Cookies und nichts hinter dem Fragezeichen der Adresse (dort steckt
+bei der Signalisierung das Zugangstoken). Fehlerantworten des Servers findet man so:
+`awk -F'"' '{ split($3, s, " "); if (s[1] >= 500) print }' /var/log/nginx/meet_access.log | tail`.
+Ein `206` bei der Programmdatei (`/js/app.bundle.js`) heißt, dass der Browser einen
+abgebrochenen Download fortsetzt: Die Leitung ist langsam oder wurde unterbrochen.
 
 Das Protokoll von LiveKit (`docker compose logs livekit`) hat ein anderes Format und
 ist nur nötig, wenn Ton und Bild nicht ankommen. Drei Arten von Zeilen dort sind für
@@ -908,14 +986,32 @@ sich genommen kein Grund zum Handeln:
 
    ```
    tar -xzf /tmp/meet.tar.gz -C /opt/meet --no-same-owner && rm /tmp/meet.tar.gz
-   cd /opt/meet && docker compose up -d --build
    ```
 
-Das Backend wird dabei neu gebaut und neu gestartet. Teilnehmer eines laufenden Meetings
-bleiben mit dem Meeting-Server verbunden, nur für ein paar Sekunden kann niemand neu
-beitreten. Wer in der Verwaltung angemeldet war, muss sich danach neu anmelden: Die
-Anmeldungen gelten immer bis zum Neustart des Backends. Lieber machen, wenn kein Meeting
-läuft. `.env` und die Daten bleiben unberührt.
+3. Nur wenn sich `deploy/nginx-meet.conf` geändert hat, die Datei auch nach nginx kopieren
+   und nginx neu laden:
+
+   ```
+   cp /etc/nginx/sites-available/meet-tnickel-ki.conf /tmp/meet-nginx-vorher.conf
+   install -o www-data -g adm -m 0640 /dev/null /var/log/nginx/meet_access.log
+   cp /opt/meet/deploy/nginx-meet.conf /etc/nginx/sites-available/meet-tnickel-ki.conf
+   nginx -t && systemctl reload nginx
+   ```
+
+   Meldet `nginx -t` einen Fehler, läuft nginx mit der alten Datei weiter (neu laden wird
+   nicht ausgeführt). Die vorherige Fassung zurückholen, dann ist der alte Zustand wiederhergestellt:
+   `cp /tmp/meet-nginx-vorher.conf /etc/nginx/sites-available/meet-tnickel-ki.conf && nginx -t`.
+4. Das Backend neu bauen und starten:
+
+   ```
+   cd /opt/meet && docker compose up -d --build --no-deps app
+   ```
+
+`--no-deps app` baut und startet nur den Container `app`; `livekit` bleibt unangetastet.
+Teilnehmer eines laufenden Meetings bleiben mit dem Meeting-Server verbunden, nur für
+ein paar Sekunden kann niemand neu beitreten. Wer in der Verwaltung angemeldet war, muss
+sich danach neu anmelden: Die Anmeldungen gelten immer bis zum Neustart des Backends.
+Lieber machen, wenn kein Meeting läuft. `.env` und die Daten bleiben unberührt.
 
 Vorher lokal `npm test` und `npm run test:e2e` laufen lassen: Sind beide grün, ist die
 neue Version einmal komplett durchgespielt.
@@ -981,6 +1077,8 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | „Dieses Meeting ist beendet." | Zeitraum um oder in der Verwaltung beendet. Neues Meeting anlegen |
 | „Dieses Meeting ist voll" | 5 Personen sind drin. Es muss erst jemand verlassen |
 | „Zu viele Versuche. Bitte kurz warten." | Begrenzung der Beitrittsversuche, siehe [Regeln und Grenzen](#regeln-und-grenzen). Eine Minute warten |
+| „Teilnehmen" bleibt grau, darunter steht „Das Programm der Seite wird noch geladen" | die Programmdatei (654 KB, gepackt 178 KB) ist noch nicht ganz da. Bei sehr langsamer Leitung – am 13.12.2026 über ein VPN mit 2 bis 4 KB in der Sekunde – dauert das über eine Minute; Warten hilft, Klicken vorher nicht. Wird die Schaltfläche nach zwei Minuten nicht frei: Seite neu laden oder das VPN abschalten. Im Zugriffsprotokoll von nginx (`meet_access.log`) zeigt sich so eine Leitung als Folge von Zeilen mit `206` bei `/js/app.bundle.js` |
+| Auf der Einstiegsseite fehlt der Punkt mit dem Zustand des Meetings | harmlos, der Beitritt leidet nicht darunter. Entweder fragte diese Adresse in der letzten Minute nach mehr als sechs verschiedenen Zahlen (etwa nach vielen Vertippern oder hinter einem Router, hinter dem viele Teilnehmer sitzen) – dann steht `Zustandsabfrage ausgebremst` im Protokoll von `app` – oder der Server antwortete gerade nicht. Die Seite fragt von selbst weiter, meist ist der Punkt nach einer Minute wieder da |
 | Anmeldung: „Zu viele Fehlversuche. Bitte … warten" | von dieser Adresse dreimal oder öfter falsch angemeldet. Die Schaltfläche zeigt, wie lange; die Wartezeit endet von selbst |
 | Anmeldung: „…pausiert für alle" | jemand rät aus mindestens drei Adressen zugleich (10 Fehler in einer Viertelstunde). Die Pause endet nach höchstens 15 Minuten; laufende Meetings sind nicht betroffen. Die Adressen stehen im Protokoll von `app` („Anmeldung pausiert für alle") |
 | Kamera oder Mikrofon bleibt aus, Hinweisband „Folgende Geräte konnten nicht aktiviert werden" | Freigabe im Browser: Schloss-Symbol in der Adresszeile, Kamera und Mikrofon auf „Zulassen", dann im Band „Erneut versuchen" drücken. Geht auch über die Browsereinstellungen |
@@ -1028,8 +1126,16 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
   Prozess unterschreibt seine Anmeldungen anders.
 - Der Browser bekommt nur ein kurzlebiges Zugangstoken: höchstens 10 Minuten gültig und
   nur für das eine Meeting. Der LiveKit-Schlüssel verlässt den Server nie.
-- Gespeichert werden nur Zahl, Titel, Zeitraum und Zeitstempel eines Meetings. Namen,
-  Chat, Ton und Bild werden nicht gespeichert.
+- Gespeichert werden nur Zahl, Titel, Zeitraum und Zeitstempel eines Meetings – und, auf
+  Wunsch der Verwaltung seit dem 13.12.2026, wer vor seinem Anfang anklopfte: höchstens
+  zehn Namen je Meeting mit Uhrzeiten, in derselben Datei, so lange wie das Meeting
+  (spätestens 30 Tage nach seinem Ende). Namen der Teilnehmer im Meeting, Chat, Ton und
+  Bild werden nicht gespeichert.
+- **Die Zustandsprüfung der Einstiegsseite ist öffentlich** (der Punkt am Feld mit der
+  Zahl): Zu einer sechsstelligen Zahl sagt sie, ob es ein Meeting gibt und von wann bis
+  wann es gilt – nichts, was ein Beitrittsversuch nicht auch sagte. Titel und die Namen
+  der Wartenden sieht nur die Verwaltung. Begrenzt ist sie wie der Beitritt (siehe
+  [Regeln und Grenzen](#regeln-und-grenzen)).
 - Die Hintergrund-Erkennung läuft vollständig im Browser des Teilnehmers. Ihr Modell und
   ihre Programmdateien kommen vom eigenen Server, nicht von einem CDN
   (Herkunft: `public/hintergrund/QUELLEN.md`). Ein eigenes Hintergrundbild verlässt das
@@ -1037,13 +1143,20 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 - Die Sicherheitsregel der Seite erlaubt zusätzlich WebAssembly (`wasm-unsafe-eval`), weil
   die Erkennung darin steckt. Eingebetteter Skripttext und `eval` bleiben verboten.
   Verbindungen darf die Seite nur zu sich selbst und zum Meeting-Server aufbauen.
-- Das Protokoll auf dem Server enthält Zeit, Meeting-Zahl und Adresse der Anfrage, aber
-  nie einen Namen. Das Zugriffsprotokoll von nginx (falls eingeschaltet) sieht dieselben
-  Anfragen.
+- Das Protokoll auf dem Server enthält Zeit, Meeting-Zahl und Adresse der Anfrage. Einen
+  Namen enthält nur die Zeile über einen Versuch vor dem Anfang eines Meetings. Das
+  Zugriffsprotokoll von nginx für Meet (`meet_access.log`, seit dem 13.12.2026 in einem
+  eigenen Format) sieht dieselben Anfragen, aber ohne Cookies und ohne den Teil der
+  Adresse hinter dem Fragezeichen. Bis dahin erbte Meet das Format der Vorgabe des
+  Servers (`with_cookies` in `/etc/nginx/nginx.conf`): Im gemeinsamen `access.log` standen
+  das Anmelde-Cookie der Verwaltung und die Zugangstoken der Signalisierung, in denen
+  auch der Name steckt.
 - **Vor dem ersten echten Einsatz:** die Datenschutzerklärung auf tnickel-ki.de um Meet
-  ergänzen. Punkte: Name wird an die anderen übermittelt, Kamera und Mikrofon nur nach
-  Freigabe, Verarbeitung auf dem eigenen Server bei Contabo, Zugriffsprotokoll von nginx
-  mit Adresse, Zeitpunkt und Meeting-Zahl.
+  ergänzen. Punkte: Name wird an die anderen übermittelt; wer vor dem Anfang eines
+  Meetings anklopft, wird mit Namen im Protokoll des Servers und in der Liste der
+  Verwaltung festgehalten; Kamera und Mikrofon nur nach Freigabe; Verarbeitung auf dem
+  eigenen Server bei Contabo; Zugriffsprotokoll von nginx mit Adresse, Zeitpunkt und
+  Meeting-Zahl.
 - Die Meeting-Zahl ist kein Passwort. Ein Einladungslink also so behandeln wie eine
   private Adresse.
 - `.env` lokal und auf dem Server geheim halten. Wer den LiveKit-Schlüssel oder das
@@ -1100,11 +1213,11 @@ Docker-Images. Herkunft der Dateien: `public/hintergrund/QUELLEN.md`.
 ```
 server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Beenden
   app.js           Schnittstellen und Seiten
-  meetings.js      Zeitfenster, Name, Meeting-Zahl
+  meetings.js      Zeitfenster, Name, Meeting-Zahl, wer vor dem Anfang anklopfte
   scheduler.js     beendet Meetings zum Ablauf des Zeitraums
   livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, das Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
-  limiter.js       Zeitfenster-Limit je Adresse (Beitritt), Adressblock bei IPv6
+  limiter.js       Zeitfenster-Limits je Adresse (Beitritt, Zustandsprüfung), Begrenzung auf verschiedene Zahlen, Adressblock bei IPv6
   lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen, Pause bei Raten aus vielen Adressen
   logger.js        Protokoll mit Zeitstempel und Ebene
 src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
@@ -1160,6 +1273,21 @@ und Ton in unsichtbaren Chrome-Fenstern.
   der Ansturm mit fünfzig gleichzeitigen Anfragen. Beides ist nur im Test mit gemeldeten
   Adressen geprüft: 50 gleichzeitige Anfragen von einer Adresse bekommen drei Prüfungen,
   30 gleichzeitige aus zehn Adressen zehn und danach Pause für alle.
+- **Der Punkt auf der Einstiegsseite mit vielen Teilnehmern hinter einem Router.** Geprüft
+  ist er im Test mit einer Adresse: alle vier Lagen, der Wechsel auf grün von selbst und
+  die Begrenzung (die siebte verschiedene Zahl einer Minute bekommt keine Antwort). Nicht
+  gemessen: ein Büro, in dem von derselben Adresse aus mehr als sechs verschiedene
+  Meetings in einer Minute geöffnet werden, oder ein Handy, das beim Wechsel zwischen WLAN
+  und Mobilfunk die Adresse wechselt. Im Zweifel fehlt dann der Punkt; der Beitritt ist
+  davon nicht betroffen.
+- **Die Einstiegsseite auf einer wirklich langsamen Leitung.** Im Test lädt die Seite mit
+  80 KB in der Sekunde (Drossel des Test-Browsers): Die Schaltfläche bleibt gesperrt, ein
+  Druck auf Enter lädt nicht neu, das Getippte bleibt, und nach dem Laden klappt der
+  Beitritt. Der echte Fall vom 13.12.2026 – ein VPN mit 2 bis 4 KB in der Sekunde, das
+  jede Übertragung nach 60 Sekunden abbrach – ist danach nicht noch einmal ausprobiert
+  worden. Mit der gepackten Programmdatei (178 KB statt 654 KB) dauert das Laden auf so
+  einer Leitung 45 bis 80 Sekunden. Ob Ton und Bild über so ein VPN durchkommen, ist
+  offen: Bis dahin kam niemand so weit.
 - **Echte Kameras, Mikrofone und Headsets.** Im Test ist der Ton stumm und das Bild
   gezeichnet. Deshalb wurde auch nie ausgelöst: die Hervorhebung dessen, der gerade
   spricht (farbiger Rand an der Kachel).

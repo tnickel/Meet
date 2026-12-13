@@ -119,6 +119,7 @@ try {
                 ['Beitritt mit Zahl und Adresse', /INFO    Beitritt \d{6} von /],
                 ['abgelehnter Beitritt mit Grund', /WARNUNG Beitritt abgelehnt: unbekannte Zahl/],
                 ['abgelehnter Beitritt vor Beginn', /WARNUNG Beitritt abgelehnt: Das Meeting hat noch nicht begonnen/],
+                ['ausgebremste Zustandsabfrage bei zu vielen verschiedenen Zahlen', /WARNUNG Zustandsabfrage ausgebremst: zu viele verschiedene Zahlen in einer Minute \(\d{6}, /],
                 ['abgelehnter Beitritt in vollem Meeting', /WARNUNG Beitritt abgelehnt: Dieses Meeting ist voll/],
                 ['fehlgeschlagener Beitritt, Server nicht erreichbar', /FEHLER  Beitritt \d{6} fehlgeschlagen \(LiveKit nicht erreichbar\)/],
                 ['Anmeldung in der Verwaltung', /INFO    Admin angemeldet \(/],
@@ -129,9 +130,14 @@ try {
             ]) {
                 checks.check(`das Protokoll enthält: ${name}`, pattern.test(log));
             }
-            const names = ['Anna', 'Ben', 'Cara', 'David', 'Elif', 'Felix', 'Gina', 'Hugo', 'Ida', 'Gast', 'Prüfer', 'Spät'];
-            const named = log.split('\n').filter((line) => names.some((person) => line.includes(person)));
-            checks.check('das Protokoll enthält keine Namen von Teilnehmern', named.length === 0, named.slice(0, 2).join(' | '));
+            const names = ['Anna', 'Ben', 'Cara', 'David', 'Elif', 'Felix', 'Gina', 'Hugo', 'Ida', 'Gast', 'Prüfer', 'Spät', 'Früh'];
+            // Die eine Ausnahme, seit dem 13.12.2026 auf Wunsch der Verwaltung: Wer vor dem
+            // Anfang eines Meetings anklopft, steht mit Namen im Protokoll
+            const early = /Beitritt abgelehnt: Das Meeting hat noch nicht begonnen \(\d{6}, geplant \d{2}\.\d{2}\. um \d{2}:\d{2} Uhr, .+ versuchte es um \d{2}:\d{2} Uhr, /;
+            const named = log.split('\n').filter((line) => names.some((person) => line.includes(person)) && !early.test(line));
+            checks.check('das Protokoll enthält Namen nur bei Versuchen vor dem Anfang', named.length === 0, named.slice(0, 2).join(' | '));
+            const waiting = log.split('\n').filter((line) => early.test(line));
+            checks.check('das Protokoll sagt bei Versuchen vor dem Anfang, wer es wann versuchte und wann das Meeting beginnen soll', waiting.length >= 2, waiting[0] ?? '');
             const unexpected = heads.filter((line) => line.includes('FEHLER') && !/Beitritt \d{6} fehlgeschlagen \(LiveKit nicht erreichbar\)/.test(line));
             checks.check('keine unerwarteten Fehler im Protokoll', unexpected.length === 0, unexpected.slice(0, 3).join(' | '));
         }

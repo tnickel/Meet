@@ -29,6 +29,22 @@ export function joinErrorMessage({ status, data }) {
     }
 }
 
+// Der Satz neben dem Punkt auf der Einstiegsseite, nach dem Zustand des Meetings, wie ihn
+// /api/meetings/<Zahl> meldet (status: active, scheduled, ended). unknown: zur Zahl gibt es
+// kein Meeting
+export function meetingStatusText(meeting) {
+    switch (meeting?.status) {
+        case 'active':
+            return 'Das Meeting ist geöffnet.';
+        case 'scheduled':
+            return meeting.startsAt ? `Das Meeting beginnt am ${formatDateTime(meeting.startsAt)}.` : 'Das Meeting hat noch nicht begonnen.';
+        case 'ended':
+            return 'Dieses Meeting ist beendet.';
+        default:
+            return 'Kein Meeting mit dieser Zahl gefunden.';
+    }
+}
+
 // Die Verbindung zum Meetingserver selbst ist gescheitert (nach dem Token).
 // LiveKit meldet einen vollen Raum mit einem englischen Fehlertext.
 export function connectErrorMessage(error) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { createApp } from '../server/app.js';
+import { MeetingStore } from '../server/store.js';
 import { ADMIN_PASSWORD, BASE_TIME, FakeLiveKit, captureLog, meetingData, minutesFromNow, newStore, startTestServer, testConfig } from './helpers.js';
 
 const servers = [];
@@ -12,6 +13,10 @@ async function start(options) {
 afterEach(async () => {
     await Promise.all(servers.splice(0).map((running) => running.close()));
 });
+
+// Tag und Uhrzeit, wie das Protokoll sie schreibt: in der Zeit des Rechners, der gerade läuft
+const dayOf = (iso) => new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' }).format(new Date(iso));
+const clockOf = (iso) => new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
 const createBody = (minutes = 60) => ({
     title: 'Kundentermin',
@@ -101,6 +106,61 @@ describe('Beitreten (/api/join)', () => {
         assert.equal(running.livekit.tokens.length, 0);
     });
 
+    it('hält fest, wer vor dem Anfang klopfte: für die Verwaltung, und im Protokoll mit Name und geplantem Anfang', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log });
+        running.store.add(meetingData('123456', minutesFromNow(15), minutesFromNow(45)));
+
+        running.clock.now = BASE_TIME + 60_000;
+        assert.equal((await join(running, { code: '123456', name: ' Anna  Schmidt ' })).status, 409);
+        running.clock.now = BASE_TIME + 2 * 60_000;
+        await join(running, { code: '123456', name: 'Ben' });
+        running.clock.now = BASE_TIME + 3 * 60_000;
+        await join(running, { code: '123456', name: 'Anna Schmidt' });
+
+        // Je Zeile: Grund, Zahl, geplanter Anfang, wer es wann versuchte, Adresse
+        const early = lines.filter((line) => line.text.includes('noch nicht begonnen'));
+        assert.deepEqual(early.map((line) => line.level), ['warn', 'warn', 'warn']);
+        const plan = `Beitritt abgelehnt: Das Meeting hat noch nicht begonnen (123456, geplant ${dayOf(minutesFromNow(15))} um ${clockOf(minutesFromNow(15))} Uhr, `;
+        assert.deepEqual(
+            early.map((line) => line.text),
+            [
+                `${plan}Anna Schmidt versuchte es um ${clockOf(minutesFromNow(1))} Uhr, 127.0.0.1)`,
+                `${plan}Ben versuchte es um ${clockOf(minutesFromNow(2))} Uhr, 127.0.0.1)`,
+                `${plan}Anna Schmidt versuchte es um ${clockOf(minutesFromNow(3))} Uhr, 127.0.0.1)`,
+            ],
+        );
+
+        // Für die Verwaltung: je Name erster und letzter Versuch und die Zahl der Versuche
+        const stored = running.store.get('123456');
+        assert.deepEqual(stored.early, [
+            { name: 'Anna Schmidt', firstAt: minutesFromNow(1), lastAt: minutesFromNow(3), attempts: 2 },
+            { name: 'Ben', firstAt: minutesFromNow(2), lastAt: minutesFromNow(2), attempts: 1 },
+        ]);
+        assert.equal(stored.earlyTotal, 3);
+        // Es steht in der Datei, nicht nur im Speicher
+        assert.deepEqual(new MeetingStore(running.store.filePath).load().get('123456').early, stored.early);
+        // Und die Liste der Verwaltung führt es
+        await running.login();
+        const listed = (await running.call('GET', '/api/admin/meetings')).body.meetings.find((meeting) => meeting.code === '123456');
+        assert.deepEqual(listed.early, stored.early);
+        assert.equal(listed.earlyTotal, 3);
+    });
+
+    it('lehnt vor Beginn auch ab, wenn sich der Versuch nicht festhalten lässt', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log });
+        running.store.add(meetingData('123456', minutesFromNow(15), minutesFromNow(45)));
+        running.store.update = () => {
+            throw new Error('Platte voll');
+        };
+
+        const response = await join(running, { code: '123456', name: 'Anna' });
+        assert.equal(response.status, 409);
+        assert.equal(lines.filter((line) => line.level === 'warn' && line.text.includes('noch nicht begonnen')).length, 1);
+        assert.equal(lines.filter((line) => line.level === 'error' && /vor dem Anfang/.test(line.text)).length, 1);
+    });
+
     it('lehnt nach dem Zeitraum ab', async () => {
         const running = await start();
         running.store.add(meetingData('123456', minutesFromNow(-45), minutesFromNow(-1)));
@@ -170,6 +230,109 @@ describe('Beitreten (/api/join)', () => {
         for (let i = 0; i < 20; i += 1) assert.equal((await attempt('2001:db8::1')).status, 404);
         assert.equal((await attempt('2001:db8::2')).status, 429);
         assert.equal((await attempt('2001:db8:0:1::1')).status, 404);
+    });
+});
+
+describe('Zustand des Meetings (/api/meetings/:code)', () => {
+    const state = (running, code) => running.call('GET', `/api/meetings/${code}`, { keepCookie: false });
+
+    it('sagt ohne Anmeldung, ob das Meeting offen, geplant oder beendet ist – mit Anfang und Ende, ohne Titel und ohne die Wartenden', async () => {
+        const running = await start();
+        const internal = { title: 'Geheim', early: [{ name: 'Warter', firstAt: minutesFromNow(-1), lastAt: minutesFromNow(-1), attempts: 1 }], earlyTotal: 1 };
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30), internal));
+        running.store.add(meetingData('222222', minutesFromNow(10), minutesFromNow(40), internal));
+        running.store.add(meetingData('333333', minutesFromNow(-40), minutesFromNow(-1), internal));
+
+        const answers = [];
+        for (const [code, status] of [
+            ['123456', 'active'],
+            ['222222', 'scheduled'],
+            ['333333', 'ended'],
+        ]) {
+            const response = await state(running, code);
+            assert.equal(response.status, 200, code);
+            assert.equal(response.body.meeting.status, status);
+            assert.equal(response.headers.get('cache-control'), 'no-store');
+            answers.push(response.text);
+        }
+        assert.deepEqual(JSON.parse(answers[0]).meeting, { code: '123456', status: 'active', startsAt: minutesFromNow(-10), endsAt: minutesFromNow(30) });
+        assert.equal(answers.some((text) => text.includes('Geheim') || text.includes('Warter')), false);
+    });
+
+    it('kennt unbekannte und ungültige Zahlen nicht, auch nicht in anderer Schreibweise des Pfads', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        for (const code of ['654321', '12345', '1234567', 'abcdef', '%20']) {
+            const response = await state(running, code);
+            assert.equal(response.status, 404, code);
+            assert.equal(response.body?.error, 'Kein Meeting mit dieser Zahl gefunden.', code);
+        }
+        for (const path of ['/API/meetings/123456', '/api/meetings/123456/', '/api/Meetings/123456']) {
+            assert.equal((await running.call('GET', path, { keepCookie: false })).status, 404, path);
+        }
+    });
+
+    it('bremst vieles Nachfragen je Adresse ab, ohne das Budget der Beitritte anzutasten', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        for (let attempt = 0; attempt < 30; attempt += 1) assert.equal((await state(running, '123456')).status, 200);
+
+        const limited = await state(running, '123456');
+        assert.equal(limited.status, 429);
+        assert.ok(Number(limited.headers.get('retry-after')) > 0);
+        // Nach der Minute ist wieder frei
+        running.clock.now += 61_000;
+        assert.equal((await state(running, '123456')).status, 200);
+        // Der Beitritt hat sein eigenes Budget
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '123456', name: 'Anna' }, keepCookie: false })).status, 200);
+    });
+
+    // Die Abfrage verrät, ob es zu einer Zahl ein Meeting gibt – wie ein Beitrittsversuch.
+    // Darum darf sie kein schnellerer Weg sein, Zahlen zu raten: Die Einstiegsseite fragt
+    // ihre eine Zahl immer wieder, ein Rater fragt viele verschiedene
+    it('lässt von einer Adresse in einer Minute nur sechs verschiedene Zahlen durch, dieselbe beliebig oft', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        // Wirre Pfade zählen nicht als Zahlen: Sie könnten nie etwas verraten
+        for (const path of ['abc', '12345', '%20', '1234567']) assert.equal((await state(running, path)).status, 404, path);
+        for (const code of ['123456', '222222', '333333', '444444', '555555', '666666']) {
+            assert.equal((await state(running, code)).status, code === '123456' ? 200 : 404, code);
+        }
+        // Die erste bleibt abfragbar, sooft sie gefragt wird: Die Einstiegsseite tut das alle 15 Sekunden
+        running.clock.now += 15_000;
+        assert.equal((await state(running, '123456')).status, 200);
+        // Die siebte verschiedene Zahl kommt nicht durch
+        const seventh = await state(running, '777777');
+        assert.equal(seventh.status, 429);
+        assert.ok(Number(seventh.headers.get('retry-after')) > 0);
+        // Eine Minute nach den anderen sechs ist ihr Platz frei
+        running.clock.now += 46_000;
+        assert.equal((await state(running, '777777')).status, 404);
+        assert.equal((await state(running, '123456')).status, 200);
+    });
+
+    it('verrät bei zu vielen verschiedenen Zahlen nichts: ob es das Meeting gibt oder nicht, die Antwort ist dieselbe', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log });
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        running.store.add(meetingData('777777', minutesFromNow(-10), minutesFromNow(30)));
+        for (const code of ['111111', '222222', '333333', '444444', '555555', '666666']) await state(running, code);
+        const exists = await state(running, '777777');
+        const missing = await state(running, '888888');
+        assert.equal(exists.status, 429);
+        assert.equal(missing.status, 429);
+        assert.equal(exists.text, missing.text);
+        assert.equal(exists.headers.get('retry-after'), missing.headers.get('retry-after'));
+        // Im Protokoll steht es mit der gefragten Zahl: Raten fällt auf wie beim Beitritt
+        assert.deepEqual(
+            lines.filter((line) => line.text.startsWith('Zustandsabfrage ausgebremst')),
+            [
+                { level: 'warn', text: 'Zustandsabfrage ausgebremst: zu viele verschiedene Zahlen in einer Minute (777777, 127.0.0.1)' },
+                { level: 'warn', text: 'Zustandsabfrage ausgebremst: zu viele verschiedene Zahlen in einer Minute (888888, 127.0.0.1)' },
+            ],
+        );
+        // Der Beitritt hat sein eigenes Budget
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '777777', name: 'Anna' }, keepCookie: false })).status, 200);
     });
 });
 
@@ -826,6 +989,25 @@ describe('Seiten und Fehlerfälle', () => {
 
 describe('Protokoll', () => {
     const joinAs = (running, body, headers) => running.call('POST', '/api/join', { body, headers, keepCookie: false });
+
+    it('nennt den Namen nur bei einem Versuch vor dem Anfang des Meetings', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log });
+        running.store.add(meetingData('123456', minutesFromNow(5), minutesFromNow(35)));
+        running.store.add(meetingData('222222', minutesFromNow(-5), minutesFromNow(25)));
+
+        await joinAs(running, { code: '123456', name: 'Anna Geheim' });
+        await joinAs(running, { code: '222222', name: 'Anna Geheim' });
+        await joinAs(running, { code: '333333', name: 'Anna Geheim' });
+        await joinAs(running, { code: '22222', name: 'Anna Geheim' });
+        await joinAs(running, { code: '222222', name: '   ' });
+
+        const withName = lines.filter((line) => line.text.includes('Anna'));
+        assert.deepEqual(
+            withName.map((line) => `${line.level} ${line.text.split(' (')[0]}`),
+            ['warn Beitritt abgelehnt: Das Meeting hat noch nicht begonnen'],
+        );
+    });
 
     it('nennt bei abgelehnten Beitritten Grund, Zahl und Adresse, aber nie den Namen', async () => {
         const { log, lines } = captureLog();

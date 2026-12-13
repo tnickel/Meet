@@ -16,6 +16,10 @@
             <p class="eyebrow">Video-Meeting</p>
             <h1>Am Meeting teilnehmen</h1>
             <p class="lead">Deinen Namen und die 6-stellige Meeting-Zahl eingeben.</p>
+            <!-- Der Zustand des Meetings zur Zahl im Feld (app.js holt ihn vom Server): grün,
+                 es ist offen; rot, es beginnt erst später, mit Uhrzeit; grau, es ist beendet
+                 oder zur Zahl gibt es kein Meeting. Der Satz daneben sagt es in Worten -->
+            <p class="meeting-status" id="meeting-status" role="status" hidden><span class="status-dot" aria-hidden="true"></span><span id="meeting-status-text"></span></p>
 
             <label class="field">
                 <span class="field-label">Dein Name</span>
@@ -30,7 +34,12 @@
             </label>
 
             <p class="message" id="join-message" role="alert" hidden></p>
-            <button class="btn btn-primary btn-block" type="submit" id="join-button">Teilnehmen</button>
+            <!-- Bis das Programm der Seite geladen ist, bleibt „Teilnehmen" gesperrt. Ohne das Programm
+                 schickte ein Klick das Formular auf die alte Art ab: Die Seite lud sich neu, und auf
+                 langsamer Leitung begann der Download jedes Mal von vorn. app.js macht die Schaltfläche
+                 frei und entfernt den Hinweis -->
+            <p class="loading-hint" id="loading-hint" role="status">Das Programm der Seite wird noch geladen. Einen Moment, dann ist „Teilnehmen" frei.</p>
+            <button class="btn btn-primary btn-block" type="submit" id="join-button" disabled>Teilnehmen</button>
         </form>
         <a class="quiet-link" href="/admin">Verwaltung</a>
     </main>

@@ -231,6 +231,35 @@ p {
     color: var(--text-secondary);
 }
 
+/* Zustand des Meetings auf der Einstiegsseite (app.js holt ihn): Der Punkt sagt ohne Lesen,
+   ob man beitreten kann (grün), ob es erst später beginnt (rot) oder dass es keinen Zugang
+   gibt (grau). Der Satz daneben sagt dasselbe in Worten */
+.meeting-status {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+
+.status-dot {
+    flex: none;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: var(--text-secondary);
+}
+
+.meeting-status[data-state='active'] .status-dot {
+    background: var(--success);
+    box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.18);
+}
+
+.meeting-status[data-state='scheduled'] .status-dot {
+    background: var(--danger);
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.2);
+}
+
 .field {
     display: flex;
     flex-direction: column;
@@ -287,6 +316,13 @@ select.input {
     text-align: center;
     padding-left: calc(1rem + 0.5em);
     font-variant-numeric: tabular-nums;
+}
+
+/* Steht über „Teilnehmen", solange das Programm der Seite lädt (index.html); app.js
+   entfernt die Zeile, sobald die Schaltfläche frei ist */
+.loading-hint {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
 }
 
 .message {
@@ -1275,6 +1311,15 @@ form#create-form {
     color: var(--accent-cyan);
 }
 
+/* Wer vor dem Anfang versucht hat beizutreten, steht unter der Zahl (admin.js) */
+.early-visitors {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.85rem;
+    color: var(--warning);
+    overflow-wrap: anywhere;
+}
+
 .result-link:hover,
 .code-link:hover {
     color: #22d3ee;
@@ -1420,7 +1465,28 @@ form#create-form {
         border-bottom: none;
     }
 
+    /* Wer vor dem Anfang anklopfte (early-visitors), bekommt eine eigene Zeile über die
+       ganze Breite: Neben den Schaltflächen bliebe ein schmaler Streifen, und jeder Name
+       bräche dreimal um. Dafür löst sich die erste Zelle in ihre zwei Teile auf: in den
+       Kasten mit Titel und Zahl und in die Zeile mit den Wartenden (admin.js). Ein Browser
+       ohne :has() lässt beide Regeln weg und setzt die Zeile ans Ende des Blocks */
+    .table tr:has(.early-visitors) {
+        grid-template-areas:
+            'titel aktion'
+            'wartende wartende'
+            'zeit zeit'
+            'status teilnehmer';
+    }
+
+    .table tr:has(.early-visitors) .early-visitors {
+        grid-area: wartende;
+    }
+
     .table td:nth-child(1) {
+        display: contents;
+    }
+
+    .table td:nth-child(1) > div {
         grid-area: titel;
     }
 
@@ -1673,6 +1739,16 @@ form#create-form {
 
     .lead {
         font-size: 0.9rem;
+    }
+
+    /* Zeigt der Punkt einen Zustand, weicht der Einleitungssatz: Der Zustand ist wichtiger,
+       und die Schaltfläche bleibt so auch mit ihm im Bild */
+    .card:has(.meeting-status:not([hidden])) .lead {
+        display: none;
+    }
+
+    .meeting-status {
+        font-size: 0.85rem;
     }
 
     .input {

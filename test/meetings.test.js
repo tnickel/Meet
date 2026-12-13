@@ -9,6 +9,8 @@ import {
     validateWindowChange,
     generateCode,
     adminMeeting,
+    recordEarlyVisit,
+    EARLY_VISITOR_LIMIT,
 } from '../server/meetings.js';
 
 const MINUTE = 60_000;
@@ -203,5 +205,54 @@ describe('Meeting-Ansichten', () => {
         assert.equal(view.title, 'Interne Besprechung');
         assert.equal(view.status, 'active');
         assert.equal(view.url, 'https://meet.example/123456');
+    });
+});
+
+describe('Wer vor dem Anfang klopfte', () => {
+    const planned = { code: '123456', startsAt: at(30), endsAt: at(90) };
+
+    it('hält je Namen fest, wann erstmals und wann zuletzt, und zählt jeden Versuch', () => {
+        let meeting = recordEarlyVisit(planned, { name: 'Anna', at: at(-5) });
+        meeting = recordEarlyVisit(meeting, { name: 'Ben', at: at(-2) });
+        meeting = recordEarlyVisit(meeting, { name: 'Anna', at: at(-1) });
+        assert.deepEqual(meeting.early, [
+            { name: 'Anna', firstAt: at(-5), lastAt: at(-1), attempts: 2 },
+            { name: 'Ben', firstAt: at(-2), lastAt: at(-2), attempts: 1 },
+        ]);
+        assert.equal(meeting.earlyTotal, 3);
+        // Das übergebene Meeting bleibt, wie es war
+        assert.equal(planned.early, undefined);
+        assert.equal(planned.earlyTotal, undefined);
+        assert.equal(meeting.startsAt, planned.startsAt);
+    });
+
+    it('behält höchstens zehn Namen, weitere Versuche zählt es nur noch', () => {
+        assert.equal(EARLY_VISITOR_LIMIT, 10);
+        let meeting = planned;
+        for (let index = 0; index < EARLY_VISITOR_LIMIT + 3; index += 1) {
+            meeting = recordEarlyVisit(meeting, { name: `Gast ${index + 1}`, at: at(-5) });
+        }
+        assert.deepEqual(
+            meeting.early.map((visit) => visit.name),
+            Array.from({ length: 10 }, (_, index) => `Gast ${index + 1}`),
+        );
+        assert.equal(meeting.earlyTotal, 13);
+    });
+
+    it('nimmt alte Datensätze ohne die Angabe und verstümmelte Einträge ohne Ärger', () => {
+        assert.deepEqual(recordEarlyVisit(planned, { name: 'Anna', at: at(-1) }).early, [{ name: 'Anna', firstAt: at(-1), lastAt: at(-1), attempts: 1 }]);
+        // Ohne Uhrzeit lässt sich ein Eintrag nicht zeigen: er fällt weg. Ein unvollständiger
+        // mit Uhrzeit wird ergänzt
+        const broken = {
+            ...planned,
+            early: ['kein Objekt', null, { name: 'Ben' }, { name: 'Cara', firstAt: at(-9), attempts: 'oft' }, { name: 'David', firstAt: at(-8), lastAt: at(-7) }, 42],
+            earlyTotal: 'viel',
+        };
+        const meeting = recordEarlyVisit(broken, { name: 'Cara', at: at(-1) });
+        assert.deepEqual(meeting.early, [
+            { name: 'Cara', firstAt: at(-9), lastAt: at(-1), attempts: 2 },
+            { name: 'David', firstAt: at(-8), lastAt: at(-7), attempts: 1 },
+        ]);
+        assert.equal(meeting.earlyTotal, 1);
     });
 });

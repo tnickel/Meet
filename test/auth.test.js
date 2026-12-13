@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import { SCRYPT, hashCost, hashPassword, verifyPassword, isPasswordHash, parseCookies, Sessions } from '../server/auth.js';
-import { RateLimiter } from '../server/limiter.js';
+import { RateLimiter, DistinctLimiter } from '../server/limiter.js';
 
 // Der volle Aufwand kostet etwa 300 ms je Hash; nur die Tests, die ihn selbst prüfen,
 // rechnen damit
@@ -240,5 +240,75 @@ describe('RateLimiter', () => {
 
         // Nach dem Zeitfenster ist wieder Platz
         assert.equal(limiter.hit('d', 60_001).allowed, true);
+    });
+});
+
+describe('DistinctLimiter', () => {
+    // Begrenzt, wie viele verschiedene Werte ein Schlüssel je Zeitfenster bringt, nicht wie
+    // oft er fragt: Die Einstiegsseite fragt ihre Zahl alle 15 Sekunden ab, jemand, der
+    // Meeting-Zahlen rät, fragt viele verschiedene
+    const limiter = () => new DistinctLimiter({ windowMs: 60_000, max: 3 });
+
+    it('lässt bis zum Limit verschiedene Werte durch, dieselben beliebig oft', () => {
+        const limit = limiter();
+        assert.deepEqual(limit.hit('a', '111111', 0), { allowed: true, known: false, retryAfterSec: 0 });
+        assert.equal(limit.hit('a', '111111', 15_000).known, true);
+        assert.equal(limit.hit('a', '222222', 20_000).known, false);
+        assert.equal(limit.hit('a', '333333', 30_000).allowed, true);
+        const fourth = limit.hit('a', '444444', 35_000);
+        assert.equal(fourth.allowed, false);
+        assert.equal(fourth.known, false);
+        // Frei wird der Platz des ältesten Wertes: 111111 wurde zuletzt um 15 s gefragt
+        assert.equal(fourth.retryAfterSec, 40);
+        // Die bekannten laufen weiter, der abgelehnte belegt keinen Platz
+        assert.equal(limit.hit('a', '222222', 40_000).known, true);
+        assert.equal(limit.hit('a', '444444', 50_000).allowed, false);
+        assert.equal(limit.hit('a', '444444', 75_001).allowed, true);
+    });
+
+    it('hält einen Wert so lange, wie er weitergefragt wird, und gibt ihn eine Minute nach der letzten Frage frei', () => {
+        const limit = limiter();
+        limit.hit('a', '111111', 0);
+        for (const time of [15_000, 30_000, 45_000, 60_000, 75_000, 90_000]) assert.equal(limit.hit('a', '111111', time).known, true, String(time));
+        // Nach 90 Sekunden Dauerbetrieb belegt die Zahl noch immer einen Platz
+        limit.hit('a', '222222', 90_000);
+        limit.hit('a', '333333', 90_000);
+        assert.equal(limit.hit('a', '444444', 90_000).allowed, false);
+        assert.equal(limit.hit('a', '444444', 149_999).allowed, false);
+        assert.equal(limit.hit('a', '444444', 150_000).allowed, true);
+    });
+
+    it('zählt getrennt pro Schlüssel', () => {
+        const limit = limiter();
+        limit.hit('a', '111111', 0);
+        const elsewhere = limit.hit('b', '111111', 0);
+        assert.equal(elsewhere.allowed, true);
+        assert.equal(elsewhere.known, false);
+    });
+
+    it('lehnt neue Schlüssel ab, wenn der Speicher voll ist, bekannte laufen weiter', () => {
+        const limit = new DistinctLimiter({ windowMs: 60_000, max: 3, maxKeys: 2 });
+        limit.hit('a', '111111', 0);
+        limit.hit('b', '111111', 0);
+        const fremd = limit.hit('c', '111111', 1_000);
+        assert.equal(fremd.allowed, false);
+        assert.equal(fremd.retryAfterSec, 60);
+        assert.equal(limit.known.size, 2);
+        assert.equal(limit.hit('a', '222222', 2_000).allowed, true);
+
+        // Nach dem Zeitfenster ist wieder Platz
+        assert.equal(limit.hit('c', '111111', 60_001).allowed, true);
+    });
+
+    it('räumt alte Schlüssel auf, auch von selbst, sobald 5000 gesammelt sind', () => {
+        const limit = new DistinctLimiter({ windowMs: 1000, max: 3 });
+        limit.hit('a', '111111', 0);
+        limit.known.set('alt', new Map([['222222', 0]]));
+        limit.prune(5000);
+        assert.deepEqual([...limit.known.keys()], []);
+
+        for (let i = 0; i < 5000; i += 1) limit.known.set(`alt-${i}`, new Map([['222222', 0]]));
+        assert.equal(limit.hit('neu', '333333', 10_000).allowed, true);
+        assert.deepEqual([...limit.known.keys()], ['neu']);
     });
 });

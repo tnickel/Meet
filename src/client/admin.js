@@ -1,6 +1,6 @@
 import { request } from './api.js';
 import { $, formatClock, formatDateTime, icon, toLocalInputValue } from './ui.js';
-import { refreshDelay, sortMeetings, visibleMeetings, meetingPath } from './admin-list.js';
+import { refreshDelay, sortMeetings, visibleMeetings, meetingPath, earlyVisitorsText } from './admin-list.js';
 import { createCopier } from './copy.js';
 
 const MINUTE = 60_000;
@@ -61,6 +61,12 @@ function showDashboard(signedIn) {
     loginView.hidden = signedIn;
     if (!signedIn) {
         clearTimeout(refreshTimer);
+        // „Anmelden" ist seit der letzten Anmeldung in dieser Seite abgeschaltet (das
+        // Formular schaltet es gegen Doppelklicks ab und lässt es nach Erfolg so, weil
+        // das Formular dann unsichtbar ist). Für den nächsten Versuch ist es wieder frei –
+        // sonst nähme das Formular nach „Abmelden" oder nach einer abgelaufenen Anmeldung
+        // weder Klick noch Enter an
+        loginButton.disabled = false;
         $('#login-user').focus();
         return;
     }
@@ -341,10 +347,15 @@ function renderRow(meeting) {
         copy(copyRow, meeting.url, () => setText(listMessage, `Das Kopieren wird vom Browser nicht unterstützt. Der Link lautet: ${meeting.url}`)),
     );
 
-    const what = cell(
-        text('strong', '', meeting.title || 'Ohne Titel'),
-        linkable ? cellCode(meeting, copyRow) : text('span', 'table-secondary code', meeting.code),
-    );
+    // Wer schon vor dem Anfang versucht hat beizutreten, steht unter der Zahl
+    // (earlyVisitorsText): So sieht die Verwaltung, wer gewartet hat, auch wenn das
+    // Meeting inzwischen läuft oder schon vorbei ist. Titel und Zahl haben dafür einen
+    // gemeinsamen Kasten: Am Handy werden die beiden Zeilen des Blocks getrennt
+    // voneinander platziert (style.css)
+    const waited = earlyVisitorsText(meeting);
+    const head = document.createElement('div');
+    head.append(text('strong', '', meeting.title || 'Ohne Titel'), linkable ? cellCode(meeting, copyRow) : text('span', 'table-secondary code', meeting.code));
+    const what = cell(head, ...(waited ? [text('span', 'early-visitors', waited)] : []));
 
     // Zeitraum in der Ortszeit des Browsers. Datum und Uhrzeit bleiben mit geschützten
     // Leerzeichen je beisammen, damit die Zelle nur an der Stelle vor „bis" umbricht

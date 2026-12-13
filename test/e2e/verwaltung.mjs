@@ -60,7 +60,9 @@ async function openedTab(page, browser, selector, url) {
     if (!tab) return { gefunden: false };
     const connection = await Connection.open(tab.webSocketDebuggerUrl);
     let inhalt = null;
-    for (let attempt = 0; attempt < 50 && !inhalt?.fertig; attempt++) {
+    // Der neue Tab heißt zunächst about:blank, bis seine Adresse geladen ist: Gelesen wird
+    // erst, wenn die Adresse stimmt und die Seite fertig ist
+    for (let attempt = 0; attempt < 50 && !(inhalt?.fertig && inhalt.adresse === url); attempt++) {
         inhalt = await connection
             .send('Runtime.evaluate', {
                 expression: '({ fertig: document.readyState === "complete", einstiegsseite: !!document.getElementById("name-input"), ohneFenster: window.opener === null, adresse: location.href })',
@@ -68,7 +70,7 @@ async function openedTab(page, browser, selector, url) {
             })
             .then(({ result }) => result.value)
             .catch(() => null);
-        if (!inhalt?.fertig) await sleep(200);
+        if (!(inhalt?.fertig && inhalt.adresse === url)) await sleep(200);
     }
     connection.close();
     await fetch(`${debug}/json/close/${tab.id}`);
@@ -273,6 +275,54 @@ export async function run({ env, t, check }) {
     await page.click('#logout-button');
     await page.waitFor(`!document.getElementById('login-view').hidden`);
     check('abmelden führt zurück zum Anmeldeformular', (await visible('#dashboard')) === false);
+
+    // ─── Nach dem Abmelden im selben Tab wieder anmelden ───
+    // Beim Anmelden schaltet die Seite „Anmelden" ab, damit niemand doppelt klickt. Nach
+    // einer gelungenen Anmeldung blieb die Schaltfläche abgeschaltet: Wer sich dann
+    // abmeldete, stand vor einem Formular, dessen Schaltfläche weder Klick noch Enter
+    // annahm, und kein einziger Anmeldeversuch ging zum Server. Erst ein Neu-Laden half.
+    // Hier kommt bewusst kein Neu-Laden dazwischen, und es wird wirklich geklickt. Diese
+    // Seite wurde eben neu geladen, ihre Schaltfläche ist also noch frei: Die erste
+    // Anmeldung schaltet sie zum ersten Mal ab – erst danach zeigt sich der Fehler
+    const meldeAn = async (label) => {
+        await page.type('#login-user', 'admin');
+        await page.type('#login-pass', ADMIN_PASSWORD);
+        await page.click('#login-button');
+        await page.waitFor(`!document.getElementById('dashboard').hidden`, { label });
+    };
+    const meldeAb = async () => {
+        await page.click('#logout-button');
+        await page.waitFor(`!document.getElementById('login-view').hidden`);
+    };
+    await meldeAn('Anmeldung in dieser Seite');
+    await meldeAb();
+    check('nach dem Abmelden ist „Anmelden" wieder frei (nicht abgeschaltet)', (await page.evaluate(`document.getElementById('login-button').disabled`)) === false);
+    await meldeAn('erneute Anmeldung im selben Tab');
+    check('im selben Tab lässt sich nach dem Abmelden wieder anmelden, ohne die Seite neu zu laden', (await visible('#dashboard')) && !(await visible('#login-view')));
+
+    // Ist die Anmeldung nicht mehr gültig, während die Liste offen ist (etwa nach einem
+    // Neustart des Servers), zeigt die Seite ebenfalls das Formular: Auch dann muss
+    // „Anmelden" frei sein. Hier wird die Anmeldung hinter dem Rücken der Seite beendet;
+    // das Neuladen der Liste (alle 10 Sekunden, solange ein Meeting läuft) stößt es an
+    await page.evaluate(`(() => {
+        document.getElementById('meeting-title').value = 'Nicht mehr angemeldet';
+        document.getElementById('create-form').requestSubmit();
+    })()`);
+    // Scheitert das Anlegen hier, soll der Lauf sagen, was die Seite zeigt, statt nur
+    // eine Zeitüberschreitung zu melden (ein stummer Klick blieb einmal unerklärt)
+    let angelegt = true;
+    try {
+        await page.waitFor(`!document.getElementById('create-result').hidden && document.getElementById('result-code').textContent !== ${JSON.stringify(code)}`, { label: 'Meeting für die Prüfung der abgelaufenen Anmeldung' });
+    } catch {
+        angelegt = false;
+    }
+    const anlegeSeite = await page.evaluate(`({ meldung: document.getElementById('create-message').hidden ? '' : document.getElementById('create-message').textContent, anlegenAus: document.getElementById('create-button').disabled, zahl: document.getElementById('result-code').textContent, start: document.getElementById('meeting-start').value, ende: document.getElementById('meeting-end').value })`);
+    check('direkt nach einer erneuten Anmeldung lässt sich ein Meeting anlegen', angelegt, JSON.stringify(anlegeSeite));
+    const verloren = await text('#result-code');
+    await page.evaluate(`fetch('/api/admin/logout', { method: 'POST' })`);
+    await page.waitFor(`!document.getElementById('login-view').hidden`, { label: 'Formular, weil die Anmeldung nicht mehr gilt', timeout: 25_000 });
+    check('gilt die Anmeldung nicht mehr, erscheint das Formular mit freier Schaltfläche „Anmelden"', (await visible('#dashboard')) === false && (await page.evaluate(`document.getElementById('login-button').disabled`)) === false);
+
     await page.goto(`${env.baseUrl}/admin`);
     await page.waitFor('document.readyState === "complete"');
     check('nach dem Abmelden bleibt die Liste beim Neu-Laden verschlossen', !(await visible('#dashboard')));
@@ -381,6 +431,81 @@ export async function run({ env, t, check }) {
     const handy = await text('#result-code');
     await page.setViewport(1280, 820);
 
+    // ─── Wer vor dem Anfang versucht hat ───
+    // Drei Gäste klopfen vor dem Beginn an. Keiner kommt hinein, die Verwaltung soll aber
+    // später sehen, wer es wann versucht hat
+    const wartend = await env.createMeeting({ title: 'Wartende', startsIn: 20, minutes: 30 });
+    const knock = (name) => env.api('POST', '/api/join', { code: wartend.code, name });
+    const knocked = await knock('Früh Kömmling');
+    await knock('Ben Born');
+    await knock('Früh Kömmling');
+    check('vor dem Anfang kommt niemand hinein, die Antwort nennt den geplanten Anfang', knocked.status === 409 && knocked.body.startsAt === wartend.startsAt, `${knocked.status}`);
+    await page.goto(`${env.baseUrl}/admin`);
+    await page.waitFor(`${row(wartend.code)}?.querySelector('.early-visitors') !== undefined`, { label: 'Wartende in der Liste' });
+    const waitedText = await page.evaluate(`${row(wartend.code)}.querySelector('.early-visitors').textContent`);
+    const waited = (await env.api('GET', '/api/admin/meetings')).body.meetings.find((meeting) => meeting.code === wartend.code);
+    const clockInPage = (iso) => page.evaluate(`new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(new Date(${JSON.stringify(iso)}))`);
+    check(
+        'die Liste zeigt unter dem Meeting, wer vor dem Anfang versucht hat beizutreten, mit Zahl der Versuche und Uhrzeit',
+        waitedText === `Vor Beginn versucht: Früh Kömmling (2×, zuletzt ${await clockInPage(waited.early[0].lastAt)} Uhr), Ben Born (${await clockInPage(waited.early[1].lastAt)} Uhr)`,
+        waitedText,
+    );
+    const waitedFits = await page.evaluate(`(() => {
+        const line = (${row(wartend.code)}).querySelector('.early-visitors');
+        const box = line.getBoundingClientRect();
+        const card = line.closest('.card').getBoundingClientRect();
+        return { imBild: box.left >= card.left && box.right <= card.right + 1, lesbar: line.getClientRects().length > 0 };
+    })()`);
+    check('die Zeile mit den Wartenden bleibt in der Breite der Karte', waitedFits.imBild && waitedFits.lesbar, JSON.stringify(waitedFits));
+
+    // Handy: die Zeile wird im Block zur eigenen Zeile über die ganze Breite, so breit wie
+    // die Zeile mit dem Zeitraum, und unter den Schaltflächen. Teilt sie sich die Zeile mit
+    // ihnen, bleibt ein schmaler Streifen, und jeder Name bricht dreimal
+    await page.setViewport(390, 844, { phone: true });
+    const waitedPhone = await page.evaluate(`(() => {
+        const line = (${row(wartend.code)}).querySelector('.early-visitors');
+        const box = line.getBoundingClientRect();
+        const zeit = (${row(wartend.code)}).querySelector(':scope > td:nth-child(2)').getBoundingClientRect();
+        const schaltflaechen = (${row(wartend.code)}).querySelector('.row-actions').getBoundingClientRect();
+        return {
+            imBild: box.left >= 0 && box.right <= innerWidth,
+            soBreitWieDerZeitraum: Math.abs(box.width - zeit.width) < 1 && Math.abs(box.left - zeit.left) < 1,
+            unterDenSchaltflaechen: box.top >= schaltflaechen.bottom,
+            text: line.textContent.length > 20,
+        };
+    })()`);
+    check(
+        'am Handy steht die Zeile mit den Wartenden in einer eigenen Zeile über die ganze Breite, unter den Schaltflächen',
+        waitedPhone.imBild && waitedPhone.soBreitWieDerZeitraum && waitedPhone.unterDenSchaltflaechen && waitedPhone.text,
+        JSON.stringify(waitedPhone),
+    );
+
+    // Elf verschiedene Personen klopfen an: Zehn stehen in der Zeile, die elfte zählt nur
+    // mit. Gemessen am Handy, dem engsten Fall
+    const viele = await env.createMeeting({ title: 'Viele Wartende', startsIn: 25, minutes: 30 });
+    for (const name of ['Anton Augsburg', 'Berta Brach', 'Cäsar Celle', 'Dora Dessau', 'Emil Erfurt', 'Frieda Frankfurt', 'Gustav Gera', 'Heinz Hamm', 'Ida Ilmenau', 'Jutta Jena', 'Kurt Kiel']) {
+        await env.api('POST', '/api/join', { code: viele.code, name });
+    }
+    await page.goto(`${env.baseUrl}/admin`);
+    await page.waitFor(`${row(viele.code)}?.querySelector('.early-visitors') !== undefined`, { label: 'elf Wartende in der Liste' });
+    const many = await page.evaluate(`(() => {
+        const line = (${row(viele.code)}).querySelector('.early-visitors');
+        const box = line.getBoundingClientRect();
+        const card = line.closest('.card').getBoundingClientRect();
+        const zeit = (${row(viele.code)}).querySelector(':scope > td:nth-child(2)').getBoundingClientRect();
+        return { text: line.textContent, inDerKarte: box.left >= card.left && box.right <= card.right + 1, ueberDemZeitraum: box.bottom <= zeit.top };
+    })()`);
+    check(
+        'elf Wartende: die Zeile nennt zehn mit Uhrzeit und die Gesamtzahl, die elfte Person steht nur in der Zahl',
+        /^Vor Beginn versucht: Anton Augsburg \(\d{2}:\d{2} Uhr\), Berta Brach \(/.test(many.text) &&
+            many.text.includes('Jutta Jena (') &&
+            !many.text.includes('Kurt Kiel') &&
+            many.text.endsWith(' – insgesamt 11 Versuche'),
+        many.text,
+    );
+    check('elf Wartende am Handy: die Zeile bleibt in der Breite der Karte und endet über dem Zeitraum', many.inDerKarte && many.ueberDemZeitraum, JSON.stringify(many));
+    await page.setViewport(1280, 820);
+
     // ─── Das Ziel der Links steht in keiner Antwort des Servers ───
     // Hier verändert der Test die Antworten des Servers, bevor die Seite sie liest. Der
     // Server der Testumgebung ist in Ordnung; die Seite soll aber auch einer verstellten
@@ -446,7 +571,7 @@ export async function run({ env, t, check }) {
     await page.goto(`${env.baseUrl}/admin`);
     await page.waitFor('document.readyState === "complete"');
     await env.login();
-    for (const meeting of [handy, fremd, falsch]) {
+    for (const meeting of [handy, fremd, falsch, verloren, wartend.code, viele.code]) {
         const ended = await env.api('POST', `/api/admin/meetings/${meeting}/end`);
         if (!ended.ok) throw new Error(`Meeting ${meeting} der Link-Prüfungen ließ sich nicht beenden: ${ended.status} ${ended.text}`);
     }

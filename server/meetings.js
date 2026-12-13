@@ -78,6 +78,40 @@ export function validateWindowChange(meeting, { startsAt, endsAt } = {}, now = D
     return validateWindow({ startsAt: startsAt ?? meeting.startsAt, endsAt: endsAt ?? meeting.endsAt }, now);
 }
 
+// Wie viele Namen je Meeting festgehalten werden; weitere Versuche zählt es nur noch
+export const EARLY_VISITOR_LIMIT = 10;
+
+// Ein Eintrag ohne lesbare Uhrzeit ließe sich in der Verwaltung nicht zeigen
+const isVisit = (visit) => Boolean(visit) && typeof visit.name === 'string' && Number.isFinite(Date.parse(visit.firstAt));
+
+// Hält fest, dass jemand vor dem Anfang des Meetings versucht hat beizutreten: Die
+// Verwaltung will später sehen können, wer schon gewartet hat. Je Name stehen wann erstmals
+// und wann zuletzt und wie oft, dazu die Zahl aller Versuche (earlyTotal). Liefert ein
+// neues Meeting. Beschädigte Einträge in alten Datensätzen stören nicht
+export function recordEarlyVisit(meeting, { name, at } = {}) {
+    if (typeof name !== 'string' || !name) return meeting;
+    const moment = new Date(at ?? Date.now()).toISOString();
+    const visits = (Array.isArray(meeting.early) ? meeting.early : [])
+        .filter(isVisit)
+        .map((visit) => {
+            const firstAt = new Date(visit.firstAt).toISOString();
+            return {
+                name: visit.name,
+                firstAt,
+                lastAt: Number.isFinite(Date.parse(visit.lastAt)) ? new Date(visit.lastAt).toISOString() : firstAt,
+                attempts: Number.isInteger(visit.attempts) && visit.attempts > 0 ? visit.attempts : 1,
+            };
+        });
+    const known = visits.find((visit) => visit.name === name);
+    if (known) {
+        known.lastAt = moment;
+        known.attempts += 1;
+    } else if (visits.length < EARLY_VISITOR_LIMIT) {
+        visits.push({ name, firstAt: moment, lastAt: moment, attempts: 1 });
+    }
+    return { ...meeting, early: visits, earlyTotal: (Number(meeting.earlyTotal) || 0) + 1 };
+}
+
 export function adminMeeting(meeting, baseUrl, now = Date.now()) {
     return {
         ...meeting,

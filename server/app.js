@@ -10,15 +10,21 @@ import {
     validateWindowChange,
     generateCode,
     adminMeeting,
+    recordEarlyVisit,
 } from './meetings.js';
 import { verifyPassword, parseCookies, Sessions } from './auth.js';
-import { RateLimiter, addressKey } from './limiter.js';
+import { RateLimiter, DistinctLimiter, addressKey } from './limiter.js';
 import { Lockout, ManyAddresses } from './lockout.js';
 import { LiveKitService } from './livekit.js';
 
 export const publicDir = path.join(rootDir, 'public');
 
 const isoNow = (at) => new Date(at()).toISOString();
+
+// Tag und Uhrzeit im Protokoll, in der Zeit des Rechners, auf dem der Server läuft – so
+// wie der Zeitstempel jeder Zeile
+const dayFormat = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
+const clockFormat = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 
 // Schutz der Anmeldung vor dem Durchprobieren von Passwörtern (siehe lockout.js): Je
 // Adresse (bei IPv6: je Adressblock) drei Fehler frei, dann Wartezeit von 30 Sekunden,
@@ -122,6 +128,13 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
     const app = express();
     const sessions = new Sessions({ secret: config.sessionSecret, ttlSeconds: config.limits.sessionTtlSeconds });
     const joinLimiter = new RateLimiter({ windowMs: 60_000, max: 20 });
+    // Die Einstiegsseite fragt den Zustand ihres Meetings alle 15 Sekunden ab. Dafür ein
+    // eigenes Budget je Adresse, damit die Abfrage nie in das der Beitritte schneidet
+    const statusLimiter = new RateLimiter({ windowMs: 60_000, max: 30 });
+    // Sie verrät aber, ob es eine Zahl gibt. Damit sie kein schneller Weg ist, Zahlen zu
+    // raten, kommen von einer Adresse in einer Minute nur sechs verschiedene durch. Die
+    // Seite fragt ja immer nur ihre eine
+    const statusVariety = new DistinctLimiter({ windowMs: 60_000, max: 6 });
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
 
@@ -188,6 +201,40 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
         res.json({ ok: true });
     });
 
+    // Zustand eines Meetings für die Einstiegsseite (der Punkt am Feld mit der Zahl): offen,
+    // noch nicht begonnen oder beendet. Es sagt nichts, was ein Beitrittsversuch nicht
+    // auch sagte
+    app.get(
+        '/api/meetings/:code',
+        handle((req, res) => {
+            const ip = clientIp(req);
+            const key = addressKey(ip);
+            const limit = statusLimiter.hit(key, now());
+            // Eine Zahl, die diese Adresse in dieser Minute noch nicht fragte, braucht einen
+            // freien Platz. Wirre Pfade sind keine Zahl, sie belegen keinen
+            const code = req.params.code;
+            const wellFormed = CODE_PATTERN.test(code);
+            const variety = wellFormed ? statusVariety.hit(key, code, now()) : limit;
+            // Die Entscheidung fällt vor jedem Nachsehen: Die Antwort auf eine zu viel
+            // gefragte Zahl sagt nicht, ob es das Meeting gibt
+            if (!limit.allowed || !variety.allowed) {
+                res.set('Retry-After', String((limit.allowed ? variety : limit).retryAfterSec));
+                // Raten fällt so im Protokoll auf wie beim Beitritt. In Klammern steht die
+                // gefragte Zahl; ein wirrer Pfad käme sonst ungeprüft ins Protokoll
+                const asked = wellFormed ? `${code}, ` : '';
+                const reason = limit.allowed ? 'zu viele verschiedene Zahlen in einer Minute' : 'zu viele Anfragen';
+                warnAbout(ip, `Zustandsabfrage ausgebremst: ${reason} (${asked}${ip})`);
+                throw new ApiError(429, 'Zu viele Versuche. Bitte kurz warten.');
+            }
+            // Der Titel und wer schon wartete, sieht nur die Verwaltung
+            const meeting = wellFormed ? store.get(code) : undefined;
+            if (!meeting) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
+            res.json({
+                meeting: { code, status: statusOf(meeting, now()), startsAt: meeting.startsAt, endsAt: meeting.endsAt },
+            });
+        }),
+    );
+
     app.post(
         '/api/join',
         handle(async (req, res) => {
@@ -219,7 +266,20 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
 
             const before = statusOf(meeting, now());
             if (before === 'scheduled') {
-                reject(409, 'Das Meeting hat noch nicht begonnen.', { startsAt: meeting.startsAt });
+                // Wer vor dem Anfang anklopft, soll die Verwaltung später sehen können
+                // (recordEarlyVisit). Nur in diesem Fall steht der Name im Protokoll, dazu
+                // der geplante Anfang: so steht dort, wer wann für welches Meeting wartete
+                const at = now();
+                try {
+                    store.update(code, recordEarlyVisit(meeting, { name, at }));
+                } catch (err) {
+                    // Ohne die Festhaltung muss die Ablehnung trotzdem kommen
+                    log.error(`Versuch vor dem Anfang ließ sich beim Meeting ${code} nicht festhalten:`, err);
+                }
+                log.warn(
+                    `Beitritt abgelehnt: Das Meeting hat noch nicht begonnen (${code}, geplant ${dayFormat.format(new Date(meeting.startsAt))} um ${clockFormat.format(new Date(meeting.startsAt))} Uhr, ${name} versuchte es um ${clockFormat.format(new Date(at))} Uhr, ${ip})`,
+                );
+                throw new ApiError(409, 'Das Meeting hat noch nicht begonnen.', { startsAt: meeting.startsAt });
             }
             if (before === 'ended') reject(410, 'Dieses Meeting ist beendet.');
 

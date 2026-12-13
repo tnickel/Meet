@@ -72,6 +72,7 @@ export async function takePictures({ env, t, check }) {
 
     // ─── Einstieg ───
     const anna = await t.open('Anna Schmidt', { url: `${env.baseUrl}/${PICTURE_CODE}` });
+    await anna.page.waitFor('!document.getElementById("meeting-status").hidden', { label: 'Zustand des Meetings im Bild' });
     await anna.page.type('#name-input', 'Anna Schmidt');
     await shot(anna.page, 'einstieg');
 

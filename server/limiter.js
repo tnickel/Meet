@@ -62,3 +62,58 @@ export class RateLimiter {
         }
     }
 }
+
+// Begrenzt je Schlüssel, wie viele verschiedene Werte ein Zeitfenster bringt – nicht, wie
+// oft gefragt wird. Ein Wert, der schon durchging, ist so lange bekannt und kostenlos, wie
+// er weitergefragt wird; bleibt eine Fensterlänge niemand bei ihm, gibt er seinen Platz
+// frei. So darf die Einstiegsseite den Zustand ihres Meetings alle 15 Sekunden abfragen,
+// und jemand, der Meeting-Zahlen rät, kommt über wenige verschiedene je Minute nicht hinaus.
+export class DistinctLimiter {
+    constructor({ windowMs, max, maxKeys = 10_000 }) {
+        this.windowMs = windowMs;
+        this.max = max;
+        // Wie bei RateLimiter: Ab so vielen Schlüsseln nimmt der Speicher keinen neuen mehr auf
+        this.maxKeys = maxKeys;
+        // Schlüssel → die Werte, die durchgingen, mit dem Zeitpunkt der letzten Frage
+        this.known = new Map();
+    }
+
+    // Sagt für einen Wert, ob er durchgeht (allowed) und ob er schon bekannt war (known).
+    // Abgelehnte Werte belegen keinen Platz.
+    hit(key, value, now = Date.now()) {
+        let values = this.known.get(key);
+        if (!values) {
+            if (this.known.size >= 5000 || this.known.size >= this.maxKeys) this.prune(now);
+            if (this.known.size >= this.maxKeys) {
+                return { allowed: false, known: false, retryAfterSec: Math.max(1, Math.ceil(this.windowMs / 1000)) };
+            }
+            values = new Map();
+            this.known.set(key, values);
+        }
+
+        const since = now - this.windowMs;
+        for (const [known, time] of values) if (time <= since) values.delete(known);
+        if (values.has(value)) {
+            values.set(value, now);
+            return { allowed: true, known: true, retryAfterSec: 0 };
+        }
+        if (values.size >= this.max) {
+            const oldest = Math.min(...values.values());
+            const retryAfterMs = oldest + this.windowMs - now;
+            return { allowed: false, known: false, retryAfterSec: Math.max(1, Math.ceil(retryAfterMs / 1000)) };
+        }
+
+        values.set(value, now);
+        if (this.known.size >= 5000) this.prune(now);
+        return { allowed: true, known: false, retryAfterSec: 0 };
+    }
+
+    // Vergisst Werte, die eine Fensterlänge nicht gefragt wurden, und Schlüssel ohne Werte
+    prune(now = Date.now()) {
+        const since = now - this.windowMs;
+        for (const [key, values] of this.known) {
+            for (const [value, time] of values) if (time <= since) values.delete(value);
+            if (!values.size) this.known.delete(key);
+        }
+    }
+}

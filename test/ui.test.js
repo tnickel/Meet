@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { refreshDelay, sortMeetings, visibleMeetings, meetingPath } from '../src/client/admin-list.js';
+import { refreshDelay, sortMeetings, visibleMeetings, meetingPath, earlyVisitorsText } from '../src/client/admin-list.js';
 import { REFRESH_ACTIVE_MS, REFRESH_IDLE_MS } from '../src/client/admin-list.js';
 import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName, toLocalInputValue } from '../src/client/ui.js';
 
@@ -124,5 +124,23 @@ describe('Meeting-Liste der Verwaltung', () => {
         for (const code of ['', '12345', '1234567', '12a456', '12345 ', 'javascript:alert(1)', '//boese.example/123456', undefined, null, 362629]) {
             assert.equal(meetingPath(code), '', String(code));
         }
+    });
+
+    it('listet, wer vor dem Anfang versucht hat beizutreten: Namen, Zahl der Versuche, letzte Uhrzeit', () => {
+        const visit = (name, attempts, lastAt) => ({ name, attempts, lastAt });
+        const clock = (iso) => `${formatClock(iso)} Uhr`;
+        assert.equal(earlyVisitorsText({}), '');
+        assert.equal(earlyVisitorsText({ early: [], earlyTotal: 0 }), '');
+        assert.equal(
+            earlyVisitorsText({ early: [visit('Anna Schmidt', 1, '2026-12-13T18:55:00Z'), visit('Ben', 2, '2026-12-13T18:58:00Z')], earlyTotal: 3 }),
+            `Vor Beginn versucht: Anna Schmidt (${clock('2026-12-13T18:55:00Z')}), Ben (2×, zuletzt ${clock('2026-12-13T18:58:00Z')})`,
+        );
+        // Mehr als zehn Namen zählt der Server nur noch: die Summe steht dann dahinter
+        assert.equal(
+            earlyVisitorsText({ early: [visit('Anna', 1, '2026-12-13T18:55:00Z')], earlyTotal: 12 }),
+            `Vor Beginn versucht: Anna (${clock('2026-12-13T18:55:00Z')}) – insgesamt 12 Versuche`,
+        );
+        // Ohne Uhrzeit an einem Eintrag steht der Name ohne Uhrzeit
+        assert.equal(earlyVisitorsText({ early: [{ name: 'Cara' }], earlyTotal: 1 }), 'Vor Beginn versucht: Cara');
     });
 });

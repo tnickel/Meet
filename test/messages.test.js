@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { connectErrorMessage, joinErrorMessage } from '../src/client/messages.js';
+import { connectErrorMessage, joinErrorMessage, meetingStatusText } from '../src/client/messages.js';
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from '../src/client/rejoin.js';
 
 // Feste Zeitzone, damit die Zeit im Satz unabhängig vom Rechner ist
@@ -35,6 +35,21 @@ describe('Meldungen der Einstiegsseite', () => {
             'Die Verbindung zum Meeting konnte nicht aufgebaut werden. Bitte erneut versuchen.',
         );
         assert.equal(connectErrorMessage(undefined), 'Die Verbindung zum Meeting konnte nicht aufgebaut werden. Bitte erneut versuchen.');
+    });
+});
+
+describe('Zustand des Meetings auf der Einstiegsseite', () => {
+    it('sagt neben dem Punkt, ob man beitreten kann, wann es beginnt oder dass es beendet ist', () => {
+        assert.equal(meetingStatusText({ status: 'active', startsAt: '2026-12-13T14:00:00Z', endsAt: '2026-12-13T15:00:00Z' }), 'Das Meeting ist geöffnet.');
+        assert.equal(meetingStatusText({ status: 'scheduled', startsAt: '2026-12-13T14:30:00Z' }), 'Das Meeting beginnt am So., 13.12., 15:30 Uhr.');
+        assert.equal(meetingStatusText({ status: 'scheduled' }), 'Das Meeting hat noch nicht begonnen.');
+        assert.equal(meetingStatusText({ status: 'ended' }), 'Dieses Meeting ist beendet.');
+    });
+
+    it('sagt es auch, wenn es zur Zahl kein Meeting gibt', () => {
+        assert.equal(meetingStatusText({ status: 'unknown' }), 'Kein Meeting mit dieser Zahl gefunden.');
+        assert.equal(meetingStatusText(undefined), 'Kein Meeting mit dieser Zahl gefunden.');
+        assert.equal(meetingStatusText({ status: 'sonstwas' }), 'Kein Meeting mit dieser Zahl gefunden.');
     });
 });
 

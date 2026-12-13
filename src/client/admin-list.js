@@ -1,6 +1,8 @@
 // Ordnung und Aktualisierung der Meeting-Liste in der Verwaltung. Diese Datei weiß
 // nichts von der Anzeige, sie lässt sich im Node testen.
 
+import { formatClock } from './ui.js';
+
 // Solange ein Meeting läuft oder bald beginnt, wird die Liste häufiger neu geladen
 export const REFRESH_ACTIVE_MS = 10 * 1000;
 export const REFRESH_IDLE_MS = 60_000;
@@ -40,4 +42,21 @@ export function visibleMeetings(meetings, { hideEnded = false } = {}) {
 // Seite zur Einstiegsseite der Zahl
 export function meetingPath(code) {
     return typeof code === 'string' && /^\d{6}$/.test(code) ? `/${code}` : '';
+}
+
+// Wer vor dem Anfang versucht hat beizutreten, als Satz für die Liste der Verwaltung: die
+// Namen in der Reihenfolge ihres ersten Versuchs, jeder mit der Zahl der Versuche und der
+// Uhrzeit des letzten. Mehr als zehn Namen zählt der Server nur noch (recordEarlyVisit in
+// server/meetings.js); dann steht dahinter, wie viele Versuche es waren. Hat es niemand
+// versucht, bleibt der Text leer
+export function earlyVisitorsText(meeting) {
+    const visits = Array.isArray(meeting?.early) ? meeting.early : [];
+    if (!visits.length) return '';
+    const named = (visit) => {
+        const attempts = Number.isInteger(visit.attempts) && visit.attempts > 1 ? `${visit.attempts}×, zuletzt ` : '';
+        return Number.isFinite(Date.parse(visit.lastAt)) ? `${visit.name} (${attempts}${formatClock(visit.lastAt)} Uhr)` : String(visit.name);
+    };
+    const shown = visits.reduce((sum, visit) => sum + (Number(visit.attempts) || 1), 0);
+    const total = Number(meeting.earlyTotal) || 0;
+    return `Vor Beginn versucht: ${visits.map(named).join(', ')}${total > shown ? ` – insgesamt ${total} Versuche` : ''}`;
 }

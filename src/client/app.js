@@ -7,7 +7,7 @@ import { createCopier } from './copy.js';
 import { HELP, SHORTCUTS, keyLabel, matchShortcut } from './shortcuts.js';
 import { createLevelMeter, decibels, meterShare } from './level.js';
 import { CHAT_TOPIC, cleanChatText, createUnread, decodeChatMessage, encodeChatMessage } from './chat.js';
-import { connectErrorMessage, joinErrorMessage } from './messages.js';
+import { connectErrorMessage, joinErrorMessage, meetingStatusText } from './messages.js';
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from './rejoin.js';
 import { deviceOptions } from './devices.js';
 import {
@@ -43,15 +43,68 @@ const codeInput = $('#code-input');
 const joinMessage = $('#join-message');
 const joinButton = $('#join-button');
 
-// /123456 öffnet die Seite direkt mit ausgefüllter Meeting-Zahl
+// /123456 öffnet die Seite direkt mit ausgefüllter Meeting-Zahl. Wer schon tippte, bevor
+// das Programm startete (langsame Leitung), behält das Getippte: Die Zahl aus der Adresse
+// gewichtet dabei am meisten
 const codeFromPath = location.pathname.match(/^\/(\d{6})\/?$/);
-codeInput.value = codeFromPath ? codeFromPath[1] : '';
-nameInput.value = readStoredName();
+codeInput.value = codeFromPath ? codeFromPath[1] : codeInput.value.replace(/\D/g, '').slice(0, 6);
+if (!nameInput.value) nameInput.value = readStoredName();
 (codeInput.value ? nameInput : codeInput).focus();
 
 codeInput.addEventListener('input', () => {
     codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+    scheduleMeetingStatus();
 });
+
+// ─── Zustand des Meetings ───────────────────────────────────────────────────
+// Neben dem Feld mit der Zahl steht ein Punkt: grün, das Meeting ist offen; rot, es beginnt
+// erst später (mit Uhrzeit); grau, es ist beendet oder zur Zahl gibt es kein Meeting. Der
+// Zustand kommt vom Server (/api/meetings/<Zahl>), neu geholt, wenn sich die Zahl ändert,
+// und in festem Abstand, solange die Einstiegsseite offen ist: So wechselt der Punkt von
+// selbst auf grün, sobald das Meeting beginnt
+const meetingStatus = $('#meeting-status');
+const meetingStatusLabel = $('#meeting-status-text');
+const STATUS_INTERVAL_MS = 15_000;
+const STATUS_DEBOUNCE_MS = 300;
+let statusDebounce = null;
+// Zählt die Anfragen: Antwortet eine ältere erst nach einer neueren, wird sie verworfen
+let statusRequests = 0;
+// Die Zahl, zu der die Zeile gerade etwas sagt
+let statusShownFor = null;
+
+function showMeetingStatus(meeting, code) {
+    meetingStatus.hidden = !meeting;
+    statusShownFor = meeting ? code : null;
+    if (!meeting) return;
+    meetingStatus.dataset.state = meeting.status;
+    meetingStatusLabel.textContent = meetingStatusText(meeting);
+}
+
+async function refreshMeetingStatus() {
+    const code = codeInput.value;
+    if (code.length !== 6) return showMeetingStatus(null);
+    const own = ++statusRequests;
+    const response = await request('GET', `/api/meetings/${code}`);
+    if (own !== statusRequests) return;
+    // Kommt keine Antwort (der Server ist weg, oder der Server bremst die Adresse aus),
+    // bleibt der zuletzt bekannte Zustand stehen – aber nur, wenn er zu dieser Zahl gehört.
+    // Von einer anderen weiß die Seite nichts: Dort verschwindet die Zeile, sonst stünde
+    // der Zustand der vorigen Zahl neben der neuen
+    if (response.status === 404) showMeetingStatus({ status: 'unknown' }, code);
+    else if (response.ok) showMeetingStatus(response.data.meeting, code);
+    else if (statusShownFor !== code) showMeetingStatus(null);
+}
+
+// Nach der letzten Änderung an der Zahl, nicht nach jedem Tastendruck
+function scheduleMeetingStatus() {
+    clearTimeout(statusDebounce);
+    statusDebounce = setTimeout(refreshMeetingStatus, STATUS_DEBOUNCE_MS);
+}
+
+refreshMeetingStatus();
+setInterval(() => {
+    if (!document.hidden && !joinView.hidden) refreshMeetingStatus();
+}, STATUS_INTERVAL_MS);
 
 joinForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -66,7 +119,11 @@ joinForm.addEventListener('submit', async (event) => {
     const response = await request('POST', '/api/join', { code, name });
     joinButton.disabled = false;
 
-    if (!response.ok) return showJoinError(joinErrorMessage(response));
+    if (!response.ok) {
+        // Der Punkt soll zum Hinweis passen (etwa: das Meeting ist inzwischen beendet)
+        refreshMeetingStatus();
+        return showJoinError(joinErrorMessage(response));
+    }
     storeName(name);
     const { meeting: details, token, url } = response.data;
     await enterRoom({ name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants });
@@ -530,7 +587,11 @@ function showRoom(visible) {
     leaving = false;
     roomView.hidden = !visible;
     joinView.hidden = visible;
-    if (!visible) document.title = 'Meeting beitreten';
+    if (!visible) {
+        document.title = 'Meeting beitreten';
+        // Wieder auf der Einstiegsseite: der Punkt sagt jetzt den Zustand des Meetings
+        refreshMeetingStatus();
+    }
 }
 
 // ─── Verlassen ──────────────────────────────────────────────────────────────
@@ -1487,3 +1548,10 @@ async function pingHealth() {
         clearTimeout(timer);
     }
 }
+
+// Erst jetzt reagiert „Teilnehmen" (die Schaltfläche kommt gesperrt, index.html). Vorher
+// hätte ein Klick oder ein Druck auf Enter das Formular auf die alte Art abgeschickt: Die
+// Seite lud sich neu, und auf langsamer Leitung begann der Download dieses Programms von
+// vorn. Am 13.12.2026 kam jemand über ein VPN so nie hinein
+joinButton.disabled = false;
+$('#loading-hint')?.remove();
