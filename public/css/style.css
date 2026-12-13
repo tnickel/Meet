@@ -342,6 +342,14 @@ select.input {
     color: var(--text-primary);
 }
 
+/* Die laufende Version: auf der Anmeldung unter dem Link zur Einstiegsseite, im Dashboard
+   rechts im Kopf neben „Abmelden" (admin.js füllt sie von der Zustandsprüfung) */
+.version-note {
+    margin-top: 0.9rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
 .spinner {
     width: 2.5rem;
     height: 2.5rem;
@@ -1179,6 +1187,20 @@ kbd {
     gap: 1rem;
 }
 
+/* Rechts im Kopf des Dashboards: die Versionsangabe und „Abmelden". Eng (Handy) steht die
+   Version über der Schaltfläche, statt den Titel zu bedrängen */
+.admin-header-side {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.35rem 1rem;
+}
+
+.admin-header .version-note {
+    margin: 0;
+}
+
 .admin-grid {
     display: grid;
     grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
@@ -1722,9 +1744,11 @@ form#create-form {
         padding: 1rem 1.25rem;
     }
 
-    /* Die kleine Überschrift über dem Titel ist Zier; sie weicht, damit auch mit
-       Hinweis (falsche Zahl, noch nicht begonnen) die Schaltfläche im Bild bleibt */
-    .screen.center .eyebrow {
+    /* Die kleine Überschrift über dem Titel ist Zier; sie weicht (mit der Versionsangabe
+       darunter), damit auch mit Hinweis (falsche Zahl, noch nicht begonnen) die Schaltfläche
+       im Bild bleibt */
+    .screen.center .eyebrow,
+    .screen.center .version-note {
         display: none;
     }
 

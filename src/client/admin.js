@@ -53,6 +53,17 @@ async function init() {
     $('#meeting-end').value = toLocalInputValue(new Date(start.getTime() + 60 * MINUTE));
 
     showDashboard((await request('GET', '/api/admin/session')).ok);
+    showVersion();
+}
+
+// Die Version des laufenden Programms steht auf der Anmeldung und im Dashboard: die Nummer
+// aus package.json und, auf dem Server, der Stand (Nummer des Commits). Beides nennt die
+// Zustandsprüfung, die ohne Anmeldung geht. Antwortet sie nicht, bleibt die Stelle leer
+async function showVersion() {
+    const response = await request('GET', '/api/health');
+    if (!response.ok || !response.data?.version) return;
+    const { version, build } = response.data;
+    for (const element of document.querySelectorAll('.version-note')) element.textContent = `Meet ${version}${build ? ` · Stand ${build}` : ''}`;
 }
 
 // Zeigt entweder das Dashboard oder das Anmeldeformular

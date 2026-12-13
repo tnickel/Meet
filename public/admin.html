@@ -30,6 +30,9 @@
             <button class="btn btn-primary btn-block" type="submit" id="login-button">Anmelden</button>
         </form>
         <a class="quiet-link" href="/">Zur Einstiegsseite</a>
+        <!-- Die laufende Version (admin.js holt sie von der Zustandsprüfung): zum Ablesen, ob auf
+             dem Server die gewünschte Fassung läuft -->
+        <p class="version-note" id="login-version"></p>
     </main>
 
     <main class="admin" id="dashboard" hidden>
@@ -38,9 +41,12 @@
                 <p class="eyebrow">Meet · Verwaltung</p>
                 <h1>Meetings</h1>
             </div>
-            <button class="btn btn-secondary" type="button" id="logout-button">
-                <span data-icon="logout"></span><span>Abmelden</span>
-            </button>
+            <div class="admin-header-side">
+                <p class="version-note" id="dashboard-version"></p>
+                <button class="btn btn-secondary" type="button" id="logout-button">
+                    <span data-icon="logout"></span><span>Abmelden</span>
+                </button>
+            </div>
         </header>
 
         <div class="admin-grid">

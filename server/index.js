@@ -8,6 +8,7 @@ import { LiveKitService } from './livekit.js';
 import { createApp } from './app.js';
 import { MeetingScheduler } from './scheduler.js';
 import { createLogger, writeUrgent } from './logger.js';
+import { versionText } from './version.js';
 
 loadDotEnv();
 const config = loadConfig();
@@ -51,7 +52,7 @@ server.on('error', (error) => {
     process.exit(1);
 });
 server.listen(config.port, config.bind, () => {
-    log.info(`Meet läuft auf ${config.baseUrl} (Port ${config.port})`);
+    log.info(`Meet ${versionText()} läuft auf ${config.baseUrl} (Port ${config.port})`);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

@@ -68,8 +68,8 @@ als sichere Seite, Kamera und Mikrofon lassen sich also freigeben.
 | Befehl | Zweck |
 | --- | --- |
 | `npm run dev` | LiveKit-Testserver und Meet zusammen starten |
-| `npm test` | 315 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
-| `npm run test:e2e` | alles im echten Browser durchspielen, 307 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome) |
+| `npm test` | 319 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
+| `npm run test:e2e` | alles im echten Browser durchspielen, 309 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome) |
 | `npm run test:bilder` | die acht Bilder der Anleitung neu aufnehmen |
 | `npm run hash-password` | Hash für ein neues Admin-Passwort erzeugen |
 | `npm run build` | Frontend neu bündeln, läuft vor jedem Start automatisch |
@@ -112,8 +112,10 @@ einrichten".
    Mit `--webroot` legt certbot nur eine Datei in das Verzeichnis ab. nginx wird dabei
    nicht verändert und nicht neu geladen.
 
-4. **Meet ablegen:** Projekt nach `/opt/meet` kopieren (Befehle zum Packen und Hochladen
-   stehen in der Anleitung, Schritt 4) und `.env` aus `deploy/.env.server.example`
+4. **Meet ablegen:** Projekt nach `/opt/meet` kopieren. Das Paket schnürt git aus dem
+   letzten Commit (Befehle dazu stehen in der Anleitung, Schritt 4); dabei schreibt es
+   die Commit-Nummer nach `build.json`, und die Verwaltung zeigt später, welche Fassung
+   läuft. `.env` aus `deploy/.env.server.example`
    anlegen. `ADMIN_PASSWORD_HASH` kommt von `npm run hash-password` (lokal im Projekt),
    mitsamt den einfachen Anführungszeichen: Docker Compose ersetzt sonst alles nach dem
    `$` im Hash, und keine Anmeldung gelingt mehr. Bei `LIVEKIT_KEYS` stehen API-Key und
@@ -158,7 +160,8 @@ Netzwerkkarte, in `livekit/prod.yaml` bei `use_external_ip` auf `true` setzen.
 | Aufgabe | Befehl in `/opt/meet` |
 | --- | --- |
 | Fehler suchen | `docker compose logs --tail=100 app` (Meet, mit Zeitstempel und Ebene) oder `docker compose logs -f livekit` |
-| Neues Update einspielen | Dateien aktualisieren, dann `docker compose up -d --build` |
+| Welche Version läuft | steht in der Verwaltung rechts oben neben „Abmelden"; oder `curl -s https://meet.tnickel-ki.de/api/health` |
+| Neues Update einspielen | Paket aus einem Commit schnüren (`git archive`), hochladen und entpacken, dann `docker compose up -d --build --no-deps app`; die Schritte stehen in der Anleitung, Abschnitt „Update einspielen" |
 | Stoppen | `docker compose down` |
 | Sicherung und Rücksicherung | Befehle in der Anleitung, Abschnitt „Im Betrieb" |
 
@@ -201,6 +204,7 @@ server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Bee
   auth.js          Passwort-Hash und Anmeldungssitzung
   lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen
   logger.js        Protokoll mit Zeitstempel und Ebene
+  version.js       Versionsnummer (aus package.json) und Stand (aus build.json)
 src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   app.js           Einstiegsseite, Meeting-Raum, Bedienung
   connection.js    Verbindungsqualität: Antwortzeit und Paketverlust lesen, bewerten, glätten
@@ -221,5 +225,6 @@ test/              automatische Tests (npm test)
 livekit/           dev.yaml für lokal, prod.yaml für den Server
 deploy/            nginx-Seite, nginx-Begrenzungen, Zertifikat-Hook, Vorlage für .env
 doc/               Anleitung (doc/ANLEITUNG.md) und Bilder
+build.json         Vorlage für den Stand (Commit-Nummer); git füllt sie beim Schnüren des Pakets aus
 Dockerfile, docker-compose.yml   Betrieb auf dem Server
 ```

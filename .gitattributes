@@ -5,3 +5,8 @@
 *.yml text eol=lf
 Dockerfile text eol=lf
 *.example text eol=lf
+
+# Das Paket für den Server wird mit git archive geschnürt (Anleitung, Schritt 4): doc/ braucht
+# der Server nicht, und in build.json setzt git die Nummer des Commits ein (server/version.js).
+doc export-ignore
+build.json export-subst

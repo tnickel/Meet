@@ -14,6 +14,7 @@ import {
 } from './meetings.js';
 import { verifyPassword, parseCookies, Sessions } from './auth.js';
 import { RateLimiter, DistinctLimiter, addressKey } from './limiter.js';
+import { BUILD, VERSION } from './version.js';
 import { Lockout, ManyAddresses } from './lockout.js';
 import { LiveKitService } from './livekit.js';
 
@@ -197,8 +198,10 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
 
     // ─── Öffentliche Schnittstelle ───────────────────────────
 
+    // Zustandsprüfung. Sie nennt auch Version und Stand: So lässt sich von außen ablesen,
+    // ob auf dem Server die gewünschte Fassung läuft (Anleitung, „8. Alles prüfen")
     app.get('/api/health', (_req, res) => {
-        res.json({ ok: true });
+        res.json({ ok: true, version: VERSION, build: BUILD });
     });
 
     // Zustand eines Meetings für die Einstiegsseite (der Punkt am Feld mit der Zahl): offen,

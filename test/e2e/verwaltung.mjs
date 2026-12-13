@@ -1,6 +1,7 @@
 // Die Verwaltungsseite: Anmeldung, Meeting anlegen, Link und „Meeting öffnen", Belegung,
 // Zeitraum ändern, Beenden, beendete ausblenden, Abmelden – alles über die Seite selbst.
 
+import packageInfo from '../../package.json' with { type: 'json' };
 import { Connection } from './browser.mjs';
 import { ADMIN_PASSWORD } from './umgebung.mjs';
 import { sleep } from './helfer.mjs';
@@ -89,6 +90,14 @@ export async function run({ env, t, check }) {
 
     check('ohne Anmeldung erscheint das Anmeldeformular', (await visible('#login-view')) && !(await visible('#dashboard')));
 
+    // Die Seite nennt ihre Version: die Nummer aus package.json und – nur wenn das Paket mit
+    // git archive geschnürt wurde – den Stand (Nummer des Commits). Im Testlauf ist kein Stand
+    // eingesetzt, also steht nur die Nummer da. Sie kommt von der Zustandsprüfung, die ohne
+    // Anmeldung geht: So ist die Version schon auf der Anmeldung zu sehen
+    const versionText = `Meet ${packageInfo.version}`;
+    await page.waitFor(`document.getElementById('login-version')?.textContent === ${JSON.stringify(versionText)}`, { label: 'Versionsangabe der Verwaltung' });
+    check('auf der Anmeldung steht die Version des laufenden Programms', (await visible('#login-version')) && (await text('#login-version')) === versionText, await text('#login-version'));
+
     // Handy quer (390 px hoch): die Karte ist enger, damit „Anmelden" ohne Blättern im Bild bleibt
     await page.setViewport(844, 390, { phone: true });
     const flat = await page.evaluate(`(() => { const r = document.getElementById('login-button').getBoundingClientRect(); return { unten: Math.round(r.bottom), fenster: innerHeight }; })()`);
@@ -105,6 +114,7 @@ export async function run({ env, t, check }) {
     await page.click('#login-button');
     await page.waitFor(`!document.getElementById('dashboard').hidden`, { label: 'Verwaltung nach Anmeldung' });
     check('mit richtigem Passwort erscheint die Liste der Meetings', (await visible('#login-view')) === false && (await visible('#dashboard')) && (await visible('#meeting-rows')));
+    check('im Dashboard steht dieselbe Version rechts im Kopf neben „Abmelden"', (await visible('#dashboard-version')) && (await text('#dashboard-version')) === versionText, await text('#dashboard-version'));
     // Im ganzen Lauf haben frühere Gruppen schon Meetings angelegt: leer muss die Liste
     // hier nicht sein. Das Häkchen ist von sich aus gesetzt
     check('die Liste blendet Beendete von sich aus aus (Häkchen gesetzt)', (await page.evaluate(`document.getElementById('hide-ended').checked`)) === true);

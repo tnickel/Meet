@@ -6,8 +6,8 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 
 **Stand: 13.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 315 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 307
+mit 319 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 309
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests).
@@ -51,7 +51,9 @@ in den Fotos sind Testbilder: gezeichnete Figuren statt Menschen.
 | Einstellungen auf dem Server | `/opt/meet/.env` |
 | Daten lokal | `data/meetings.json` |
 | Daten auf dem Server | Docker-Volume `meet-data` (im Container `/app/data/meetings.json`) |
-| Sicherungen auf dem Server | `/opt/meet/backups/` |
+| Zugriffsprotokoll von nginx für Meet | `/var/log/nginx/meet_access.log`, siehe [Protokoll lesen](#protokoll-lesen) |
+| Versionsnummer und Stand | `package.json` (Feld `version`) und `build.json` (Stand des Commits), siehe [Versionsnummer](#versionsnummer) |
+| Sicherungen auf dem Server | `/opt/meet/backups/`, sobald der Auftrag aus [Sicherung](#sicherung) eingerichtet ist |
 | nginx auf dem Server | `/etc/nginx/sites-available/meet-tnickel-ki.conf` (die Seite) und `/etc/nginx/conf.d/meet-limits.conf` (die Begrenzungen) |
 | Zertifikat auf dem Server | `/etc/letsencrypt/live/meet.tnickel-ki.de/`, Kopie für den Relay-Dienst in `/etc/livekit/certs/` |
 | Prüfdateien von Let's Encrypt auf dem Server | `/var/www/letsencrypt/.well-known/acme-challenge/` (legt certbot beim Holen und Verlängern an und entfernt wieder) |
@@ -134,8 +136,8 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 315 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (307 Prüfungen), rund 9 Minuten
+npm test            # 319 Tests von Backend und Browser-Logik, wenige Sekunden
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (309 Prüfungen), rund 9 Minuten
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
 
@@ -165,7 +167,7 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 | Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? |
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
-| Verwaltung | Anmeldung, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
+| Verwaltung | Anmeldung, die Versionsangabe auf der Anmeldung und im Dashboard, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
 | Anordnung am Bildschirm | 1 bis 5 Personen in elf Fenstergrößen vom Handy bis zum großen Bildschirm, ohne und mit geteiltem Bildschirm: nichts ragt über die Bühne. Dazu das Handy hochkant und quer, allein im Raum |
 
 Kommt im Browser eine Meldung an, steht im Lauf-Ordner (siehe unten) in
@@ -241,6 +243,11 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
   in weniger als zwei Minuten beginnt, sonst jede Minute.
 - „Beenden" fragt kurz nach und trennt dann sofort alle Teilnehmer.
 - Die Anmeldung gilt 8 Stunden. „Abmelden" sitzt oben rechts.
+- **Welche Version läuft:** Auf der Anmeldung steht es unter „Zur Einstiegsseite", im
+  Dashboard rechts oben neben „Abmelden": „Meet 0.2.0 · Stand 1a2b3c4". Die erste Zahl
+  ist die Versionsnummer, der Rest die Nummer des Commits, aus dem das Paket geschnürt
+  wurde (siehe [Versionsnummer](#versionsnummer)). So siehst du ohne Suche, ob auf dem
+  Server die Fassung läuft, die du eingespielt haben willst.
 - Am Handy steht alles untereinander, und die Liste zeigt jedes Meeting als eigenen
   Block mit „Beenden" rechts daneben. Ebenso in Fenstern unter etwa 1200 Pixel Breite
   (etwa ein halber Bildschirm): Dort passt die Tabelle nicht in ihre Karte, und „Beenden"
@@ -683,15 +690,24 @@ jeden Namen unter diesem Namen ab. Ob die Verlängerung klappt, prüft
 
 ### 4. Meet ablegen
 
-Zuerst lokal, in PowerShell im Projektordner. Das Paket landet absichtlich eine Ebene
-höher, ein Archiv im Projektordner selbst würde mit eingepackt:
+Zuerst lokal, im Projektordner. Schnüren tut git selbst: Das Paket enthält genau den Stand
+des letzten Commits – nichts Uncommittetes, kein `node_modules`, keine `.env`, keine
+Testdaten und nicht die Anleitung mit ihren Bildern –, und git schreibt die Nummer des
+Commits nach `build.json`. Daher steht später in der Verwaltung, in der Startzeile des
+Protokolls und im Lebenszeichen des Servers (`/api/health`), welche Fassung läuft (siehe
+[Versionsnummer](#versionsnummer)). Voraussetzung ist ein committeter Stand. Das Paket
+landet eine Ebene höher, ein Archiv im Projektordner selbst würde sonst mit eingepackt:
 
 ```
 cd D:\AntiGravitySoftware\GitWorkspace\Meet
-tar -czf ..\meet.tar.gz --exclude=node_modules --exclude=.tools --exclude=data --exclude=.env --exclude=.git --exclude=doc .
-scp -i <schlüssel> ..\meet.tar.gz <benutzer>@<server>:/tmp/
-del ..\meet.tar.gz
+git -c core.autocrlf=false archive --format=tar.gz -o ../meet.tar.gz HEAD
+scp -i <schlüssel> ../meet.tar.gz <benutzer>@<server>:/tmp/
+del ../meet.tar.gz
 ```
+
+`-c core.autocrlf=false` gehört dazu: Auf Windows stellte git sonst beim Schnüren die
+Zeilenenden um (gemessen am 13.12.2026: 599 Windows-Zeilenenden allein in `server/app.js`),
+und der Server bekäme die Dateien in einer anderen Form als im Repository.
 
 Dann auf dem Server:
 
@@ -703,8 +719,9 @@ cp deploy/.env.server.example .env && chmod 600 .env
 nano .env
 ```
 
-`--no-same-owner` sorgt dafür, dass die Dateien root gehören. Im Archiv von Windows
-steht sonst ein Benutzerkennzeichen, das es auf dem Server nicht gibt.
+`--no-same-owner` sorgt dafür, dass die Dateien root gehören, egal was im Archiv steht.
+git schreibt zwar ohnehin `root` hinein; ohne den Schalter würde tar aber jedem Archiv
+glauben, das einen anderen Eigentümer nennt.
 
 Die Werte für `.env`:
 
@@ -821,11 +838,11 @@ dass Meet antwortet.
 | Prüfung | Erwartet |
 |---|---|
 | `docker compose ps` | `livekit` und `app` stehen auf „Up", `app` auf „(healthy)" |
-| `docker compose logs --tail=50 livekit`, danach `docker compose logs --tail=50 app` | keine Zeile von Meet mit `FEHLER` in den ersten Spalten; die letzte `INFO`-Zeile lautet „Meet läuft auf …" |
-| `curl -s https://meet.tnickel-ki.de/api/health` | `{"ok":true}` |
+| `docker compose logs --tail=50 livekit`, danach `docker compose logs --tail=50 app` | keine Zeile von Meet mit `FEHLER` in den ersten Spalten; die letzte `INFO`-Zeile beginnt mit „Meet", danach folgen Versionsnummer und Stand, z. B. „Meet 0.2.0 (Stand 1a2b3c4) läuft auf …" |
+| `curl -s https://meet.tnickel-ki.de/api/health` | `{"ok":true,"version":"0.2.0","build":"1a2b3c4"}`. `build` ist die abgekürzte Nummer des Commits, aus dem das Paket geschnürt wurde; sie stimmt mit der Zeile überein, die lokal `git log --oneline -1` zeigt (siehe [Versionsnummer](#versionsnummer)) |
 | `curl -s -o /dev/null -w '%{size_download} Bytes, %{http_code}\n' -H 'Accept-Encoding: gzip' https://meet.tnickel-ki.de/js/app.bundle.js` | am 13.12.2026 `180463 Bytes, 200`: Die Programmdatei kommt gepackt an (ungepackt sind es 653997 Bytes; beides ändert sich mit jeder Änderung am Quelltext, entscheidend ist der Unterschied) |
 | In der Verwaltung angemeldet haben, danach `grep -c meet_session /var/log/nginx/meet_access.log` und `grep -c 'access_token=' /var/log/nginx/meet_access.log` | beides `0`: Das Zugriffsprotokoll von Meet enthält weder das Anmelde-Cookie noch Zugangstoken |
-| `https://meet.tnickel-ki.de/admin` im Browser | die Anmeldung erscheint, anmelden klappt |
+| `https://meet.tnickel-ki.de/admin` im Browser | die Anmeldung erscheint, darunter steht „Meet 0.2.0 · Stand 1a2b3c4" mit derselben Nummer wie `build`; anmelden klappt, und rechts oben neben „Abmelden" steht dieselbe Angabe |
 | Meeting anlegen, in einem zweiten Fenster beitreten | das eigene Bild ist zu sehen, im ersten Fenster das des anderen |
 | Mit dem Handy über Mobilfunk beitreten (nicht im heimischen WLAN) | Bild und Ton kommen an. Das zeigt, dass 7881 und 7882 wirklich von außen offen sind |
 | Von einem anderen Rechner aus, wie in [Schritt 2](#2-firewall): `Test-NetConnection meet.tnickel-ki.de -Port 7880`, danach `-Port 3005` | beides `TcpTestSucceeded : False`. Bei `-Port 7881` steht `True` |
@@ -879,9 +896,9 @@ Und als eigener Abschnitt:
 ```
 ## Meet (Docker)
 
-- Verzeichnis `/opt/meet` (Einstellungen in `.env`, Daten im Docker-Volume `meet-data`, Sicherungen in `/opt/meet/backups/`)
+- Verzeichnis `/opt/meet` (Einstellungen in `.env`, Daten im Docker-Volume `meet-data`)
 - Zwei Container im Netz des Servers (`network_mode: host`): `livekit` und `app`. Dadurch gelten die ufw-Regeln ganz normal
-- nginx: `/etc/nginx/sites-available/meet-tnickel-ki.conf` – eigene Datei, `deploy.ps1` dieses Projekts überschreibt sie nicht
+- nginx: `/etc/nginx/sites-available/meet-tnickel-ki.conf` – eigene Datei, `deploy.ps1` dieses Projekts überschreibt sie nicht. Zugriffsprotokoll von Meet in eigenem Format ohne Cookies: `/var/log/nginx/meet_access.log`
 - Zertifikat-Verlängerung: `/etc/letsencrypt/renewal-hooks/deploy/livekit-certs.sh` kopiert das Zertifikat zu LiveKit
 - Update ausschließlich aus dem Meet-Projekt, siehe dort `doc/ANLEITUNG.md`
 ```
@@ -896,6 +913,7 @@ Alle Befehle in `/opt/meet`.
 | Aufgabe | Befehl |
 |---|---|
 | Status | `docker compose ps` |
+| Welche Version läuft | `docker compose logs --no-log-prefix app | grep ' läuft auf '` oder von überall `curl -s https://meet.tnickel-ki.de/api/health`; siehe [Versionsnummer](#versionsnummer) |
 | Starten | `docker compose up -d` |
 | Stoppen (beendet laufende Meetings) | `docker compose down` |
 | Neustarten | `docker compose restart` |
@@ -908,7 +926,7 @@ Alle Befehle in `/opt/meet`.
 Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
 
 ```
-2026-12-13T13:00:02.105+01:00 INFO    Meet läuft auf https://meet.tnickel-ki.de (Port 3005)
+2026-12-13T13:00:02.105+01:00 INFO    Meet 0.2.0 (Stand 1a2b3c4) läuft auf https://meet.tnickel-ki.de (Port 3005)
 2026-12-13T13:03:41.870+01:00 INFO    Meeting 269382 angelegt
 2026-12-13T13:04:05.123+01:00 WARNUNG Beitritt abgelehnt: Das Meeting hat noch nicht begonnen (269382, geplant 13.12. um 13:30 Uhr, Anna Schmidt versuchte es um 13:04 Uhr, 203.0.113.9)
 2026-12-13T13:04:40.310+01:00 WARNUNG Anmeldung für diese Adresse pausiert: Wartezeit 30 Sekunden nach 3 Fehlversuchen (203.0.113.9)
@@ -924,6 +942,9 @@ Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
 | `FEHLER` | etwas ist schiefgegangen: der Meeting-Server ist nicht erreichbar, ein Raum ließ sich nicht beenden, ein unerwarteter Fehler. Der Aufrufverlauf steht eingerückt in den Folgezeilen |
 
 - Die Zeit ist Mitteleuropäische Zeit, mit Hundertstel-Sekunden.
+- Die erste Zeile nach jedem Start nennt die Version: „Meet 0.2.0 (Stand 1a2b3c4) läuft
+  auf …". Sie sagt auf einen Blick, welche Fassung seit dem Neustart läuft (siehe
+  [Versionsnummer](#versionsnummer)).
 - **Namen stehen nur an einer Stelle im Protokoll:** wenn jemand vor dem Anfang eines
   Meetings anklopft. Die Zeile nennt den Namen, die geplante Anfangszeit und den Zeitpunkt
   des Versuchs. So siehst du beim späteren Beginn, wer schon gewartet hat. In allen anderen
@@ -980,15 +1001,19 @@ sich genommen kein Grund zum Handeln:
 
 ### Update einspielen
 
-1. Lokal im Projektordner das Paket schnüren und hochladen wie in Schritt 4 (die drei
-   Zeilen mit `tar`, `scp`, `del`).
-2. Auf dem Server:
+1. Lokal alles committen und auf GitHub pushen. Das Paket enthält nur Committetes; so
+   gibt es jeden Stand, der auf dem Server läuft, auch im Repository. Bei einer Änderung,
+   die jemand sieht oder merkt, vorher die Versionsnummer erhöhen (siehe
+   [Versionsnummer](#versionsnummer)).
+2. Im Projektordner das Paket schnüren und hochladen wie in Schritt 4 (die drei Zeilen mit
+   `git archive`, `scp`, `del`).
+3. Auf dem Server:
 
    ```
    tar -xzf /tmp/meet.tar.gz -C /opt/meet --no-same-owner && rm /tmp/meet.tar.gz
    ```
 
-3. Nur wenn sich `deploy/nginx-meet.conf` geändert hat, die Datei auch nach nginx kopieren
+4. Nur wenn sich `deploy/nginx-meet.conf` geändert hat, die Datei auch nach nginx kopieren
    und nginx neu laden:
 
    ```
@@ -1001,7 +1026,7 @@ sich genommen kein Grund zum Handeln:
    Meldet `nginx -t` einen Fehler, läuft nginx mit der alten Datei weiter (neu laden wird
    nicht ausgeführt). Die vorherige Fassung zurückholen, dann ist der alte Zustand wiederhergestellt:
    `cp /tmp/meet-nginx-vorher.conf /etc/nginx/sites-available/meet-tnickel-ki.conf && nginx -t`.
-4. Das Backend neu bauen und starten:
+5. Das Backend neu bauen und starten:
 
    ```
    cd /opt/meet && docker compose up -d --build --no-deps app
@@ -1013,8 +1038,70 @@ ein paar Sekunden kann niemand neu beitreten. Wer in der Verwaltung angemeldet w
 sich danach neu anmelden: Die Anmeldungen gelten immer bis zum Neustart des Backends.
 Lieber machen, wenn kein Meeting läuft. `.env` und die Daten bleiben unberührt.
 
+6. Prüfen, ob die neue Fassung läuft:
+
+   ```
+   curl -s https://meet.tnickel-ki.de/api/health
+   ```
+
+   Erwartet: `{"ok":true,"version":"0.2.0","build":"…"}`. `build` muss die Nummer des
+   Commits sein, den du eingespielt hast; lokal zeigt `git log --oneline -1` dieselbe
+   Nummer. Steht noch die alte, lief Schritt 5 nicht bis zum Neustart: Protokoll von `app`
+   lesen (`docker compose logs --tail=50 app`). Auf der Anmeldung der Verwaltung und in
+   der Startzeile des Protokolls steht dieselbe Angabe.
+
 Vorher lokal `npm test` und `npm run test:e2e` laufen lassen: Sind beide grün, ist die
 neue Version einmal komplett durchgespielt.
+
+### Versionsnummer
+
+Jede Fassung von Meet trägt zwei Angaben, die zusammen sagen, was läuft:
+
+| Angabe | Beispiel | Wo sie herkommt |
+|---|---|---|
+| Die Nummer | `0.2.0` | steht von Hand in `package.json`, im Feld `version` |
+| Der Stand | `1a2b3c4` | die ersten sieben Zeichen der Commit-Nummer. git schreibt sie beim Schnüren des Pakets nach `build.json`; in `.gitattributes` steht dafür `build.json export-subst` |
+
+Die Nummer sagt, welche Fassung gemeint ist. Der Stand sagt ganz genau, welcher Quelltext
+läuft, auch wenn die Nummer vergessen wurde: Er ändert sich mit jedem Commit von selbst.
+
+**Nummer erhöhen**, wenn sich etwas ändert, das jemand sieht oder merkt – eine neue
+Funktion, ein anderer Ablauf, eine Korrektur. Rein technische Änderungen (Kommentare,
+Anleitung, Tests) brauchen keine neue Nummer:
+
+```
+npm version 0.3.0 --no-git-tag-version
+```
+
+Das ändert nur `package.json` und `package-lock.json`; committen wie jede andere Änderung.
+Ohne `--no-git-tag-version` würde npm zusätzlich ein Tag und einen Commit anlegen.
+
+**Ablesen** lässt sich die Angabe an vier Stellen:
+
+| Wo | Was dort steht |
+|---|---|
+| Verwaltung (`/admin`): auf der Anmeldung unter „Zur Einstiegsseite", im Dashboard rechts oben neben „Abmelden" | „Meet 0.2.0 · Stand 1a2b3c4" |
+| Erste Zeile im Protokoll von `app` nach jedem Start | „Meet 0.2.0 (Stand 1a2b3c4) läuft auf …" |
+| `curl -s https://meet.tnickel-ki.de/api/health`, von überall abfragbar | `{"ok":true,"version":"0.2.0","build":"1a2b3c4"}` |
+| lokal, im Projektordner | die Nummer steht in `package.json`; `git log --oneline -1` nennt den letzten Stand |
+
+- Die Verwaltung holt die Angabe vom Lebenszeichen des Servers (`/api/health`); die Zeile
+  füllt sich einen Augenblick nach dem Öffnen der Seite.
+- Die Zustandsprüfung von Docker fragt dieselbe Adresse alle 30 Sekunden ab und wertet
+  nur aus, ob eine Antwort ankommt.
+- Steht nur die Nummer, ohne Stand, läuft das Programm aus dem Arbeitsordner und nicht aus
+  einem geschnürten Paket – lokal also. Dort bleibt `build.json` unausgefüllt, das ist
+  normal.
+- Die Angabe ist öffentlich: Jeder, der die Adresse kennt, kann Versionsnummer und Stand
+  abfragen. Mehr sagt das Lebenszeichen nicht.
+- Ein Commit, der nur Anleitung oder Tests ändert, muss nicht eingespielt werden: Das
+  laufende Programm bleibt dasselbe. Der Stand in der Verwaltung liegt dann hinter dem
+  letzten Commit auf GitHub zurück, bis zum nächsten Einsatz. Im Zweifel dort
+  nachsehen: `git show --stat 1a2b3c4..<neuer Stand>` listet, was dazwischen liegt.
+
+**Einen Stand zuordnen:** Die Nummer aus der Verwaltung oder aus `build` sucht man sich
+lokal im `git log` heraus: `git log --oneline -1 1a2b3c4` nennt den Commit mit seiner
+Beschreibung, `git show --stat 1a2b3c4` zeigt, welche Dateien er änderte.
 
 ### Passwort der Verwaltung ändern
 
@@ -1094,6 +1181,7 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | Port schon belegt | `ss -ltnp` ausführen und die Zeilen mit `7880`, `7881`, `7882` oder `3005` suchen; die letzte Spalte nennt das Programm |
 | `app` startet nach einem Update immer wieder neu | Protokoll von `app` lesen (`docker compose logs --tail=50 app`); meist fehlt ein Wert in `.env` |
 | `app` steht auf „(unhealthy)", die Seite geht aber | Meet antwortet auf die Zustandsprüfung nicht, innerhalb von 90 Sekunden dreimal. Protokoll von `app` lesen; `docker compose restart app` |
+| In der Verwaltung fehlt die Zeile mit der Versionsnummer, oder es steht „Meet 0.2.0" ohne „Stand" | für die Bedienung harmlos. Fehlt die ganze Zeile, konnte die Seite das Lebenszeichen des Servers (`/api/health`) nicht lesen: Seite neu laden. Steht die Nummer ohne Stand, wurde das Paket nicht mit `git archive` geschnürt, etwa von Hand aus dem Arbeitsordner (siehe [Versionsnummer](#versionsnummer)) |
 
 ## Sicherheit
 
@@ -1136,6 +1224,10 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
   wann es gilt – nichts, was ein Beitrittsversuch nicht auch sagte. Titel und die Namen
   der Wartenden sieht nur die Verwaltung. Begrenzt ist sie wie der Beitritt (siehe
   [Regeln und Grenzen](#regeln-und-grenzen)).
+- Das Lebenszeichen des Servers (`/api/health`) ist ebenfalls öffentlich und verlangt keine
+  Anmeldung. Es sagt nur, dass Meet antwortet, dazu Versionsnummer und Stand (seit dem
+  13.12.2026; siehe [Versionsnummer](#versionsnummer)) – nichts über Meetings, Personen
+  oder Einstellungen.
 - Die Hintergrund-Erkennung läuft vollständig im Browser des Teilnehmers. Ihr Modell und
   ihre Programmdateien kommen vom eigenen Server, nicht von einem CDN
   (Herkunft: `public/hintergrund/QUELLEN.md`). Ein eigenes Hintergrundbild verlässt das
@@ -1220,6 +1312,7 @@ server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Bee
   limiter.js       Zeitfenster-Limits je Adresse (Beitritt, Zustandsprüfung), Begrenzung auf verschiedene Zahlen, Adressblock bei IPv6
   lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen, Pause bei Raten aus vielen Adressen
   logger.js        Protokoll mit Zeitstempel und Ebene
+  version.js       Versionsnummer (aus package.json) und Stand (aus build.json)
 src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   app.js           Einstiegsseite, Meeting-Raum, Bedienung
   connection.js    Verbindungsqualität: Antwortzeit und Paketverlust lesen, bewerten, glätten
@@ -1239,7 +1332,8 @@ test/              Einheitstests (npm test)
   e2e/             Bildschirm-Tests im echten Browser (npm run test:e2e, npm run test:bilder)
 livekit/           dev.yaml für lokal, prod.yaml für den Server
 deploy/            nginx-Seite, nginx-Begrenzungen, Zertifikat-Hook, Vorlage für .env
-doc/               diese Anleitung, Bilder in doc/bilder/
+doc/               diese Anleitung, Bilder in doc/bilder/ (bleiben beim Schnüren draußen)
+build.json         Vorlage für den Stand; git füllt sie beim Schnüren des Pakets aus
 Dockerfile, docker-compose.yml   Betrieb auf dem Server
 ```
 

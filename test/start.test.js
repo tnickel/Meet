@@ -5,6 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { rootDir } from '../server/config.js';
+import { VERSION } from '../server/version.js';
 import { tempDir } from './helpers.js';
 
 // Startet das richtige Startskript als eigenen Prozess, so wie `npm start` es tut.
@@ -73,12 +74,17 @@ describe('Startskript (server/index.js)', () => {
         const port = await freePort();
         const { child, state } = start({ port, dataDir: tempDir('meet-start-') });
 
-        await until(state, (s) => s.out.includes('Meet läuft auf'));
-        assert.match(state.out, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2}) INFO    Meet läuft auf http:\/\/127\.0\.0\.1:\d+ \(Port \d+\)\n$/);
+        await until(state, (s) => s.out.includes('läuft auf'));
+        // Die Startzeile nennt die Version. Im Quelltext ist kein Stand eingesetzt (den schreibt
+        // erst das Schnüren mit git archive), darum folgt der Nummer kein „(Stand …)"
+        assert.match(
+            state.out,
+            new RegExp(`^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}(?:Z|[+-]\\d{2}:\\d{2}) INFO    Meet ${VERSION.replace(/\\./g, '\\.')} läuft auf http://127\\.0\\.0\\.1:\\d+ \\(Port \\d+\\)\\n$`),
+        );
 
         const health = await fetch(`http://127.0.0.1:${port}/api/health`);
         assert.equal(health.status, 200);
-        assert.deepEqual(await health.json(), { ok: true });
+        assert.deepEqual(await health.json(), { ok: true, version: VERSION, build: '' });
 
         child.kill('SIGTERM');
         await state.exited;
@@ -91,7 +97,7 @@ describe('Startskript (server/index.js)', () => {
         const port = await freePort();
         const { child, state } = start({ port, dataDir: tempDir('meet-start-'), overrides: { ADMIN_PASSWORD_HASH: 'scrypt$16384$8$1$00$00' } });
 
-        await until(state, (s) => s.out.includes('Meet läuft auf'));
+        await until(state, (s) => s.out.includes('läuft auf'));
         assert.match(state.err, /WARNUNG ADMIN_PASSWORD_HASH ist mit dem Aufwand N=16384 gerechnet, üblich ist N=131072\./);
         assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 200);
 
