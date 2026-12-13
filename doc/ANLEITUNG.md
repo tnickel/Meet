@@ -4,7 +4,7 @@ Videomeetings im Browser: Gäste geben ihren Namen und eine 6-stellige Meeting-Z
 und sind drin. Meetings legst du in der Verwaltung an, sie gelten für einen festen
 Zeitraum, und höchstens 5 Personen nehmen teil.
 
-**Stand: 13.12.2026.** Das Programm ist fertig und läuft auf dem Server:
+**Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
 mit 319 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
 der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 309
@@ -855,7 +855,11 @@ dass Meet antwortet.
 Am 13.12.2026 ist diese Liste abgearbeitet, soweit es ohne echte Geräte geht, von einem
 anderen Rechner aus: Container, Protokolle, Zustandsprüfung, Ports (443, 7881 und 5349
 erreichbar; 7880 und 3005 unter allen Namen und über die nackte Adresse draußen), Hook,
-Probe-Verlängerung, Firewall. Die Anmeldung ist über die echte Adresse geprüft, samt
+Probe-Verlängerung, Firewall. Die drei Zeilen zur Versionsangabe kamen beim ersten Einsatz
+dieser Fassung dazu und sind ebenfalls von außen geprüft (13.12.2026, 23:57 Uhr): Die
+Verwaltung, die Startzeile und das Lebenszeichen nannten denselben Stand wie das Paket,
+und die ausgelieferten Dateien waren bytegleich mit dem lokal getesteten Stand. Die
+Anmeldung ist über die echte Adresse geprüft, samt
 Wartezeit nach drei Fehlversuchen und der gröberen Begrenzung durch nginx. Und Ton und
 Bild: Zwei unsichtbare Browser mit Kunstbild traten über das Internet bei und sahen
 sich gegenseitig. Gemessen wurde der Weg, den der Browser dafür wählte, einmal erzwungen
@@ -1052,6 +1056,13 @@ Lieber machen, wenn kein Meeting läuft. `.env` und die Daten bleiben unberührt
 
 Vorher lokal `npm test` und `npm run test:e2e` laufen lassen: Sind beide grün, ist die
 neue Version einmal komplett durchgespielt.
+
+**Zurück auf den Stand davor:** Ein Paket lässt sich aus jedem Commit schnüren – in Schritt 4
+statt `HEAD` die Nummer des früheren Commits einsetzen, `git log --oneline` zeigt sie –,
+dann Schritt 2 bis 6 wiederholen. Für Commits vor `4d1997e` (bis 13.12.2026) gehört ans Ende
+noch `-- . ":(exclude)doc"`, denn sie kennen die Regel für `doc/` noch nicht. Verpackt
+wurde so ein Rückweg-Paket schon einmal; das Zurückspielen selbst ist noch nicht
+durchgespielt.
 
 ### Versionsnummer
 
