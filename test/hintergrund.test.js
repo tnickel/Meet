@@ -1,0 +1,446 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+    BLUR,
+    BLUR_RADIUS,
+    CATALOG_DIR,
+    OFF,
+    OWN_IMAGE_ID,
+    OWN_IMAGE_KEY,
+    STORAGE_KEY,
+    createBackgroundManager,
+    parseCatalog,
+    parseChoice,
+    processorOptions,
+    readChoice,
+    readOwnImage,
+    writeChoice,
+    writeOwnImage,
+} from '../src/client/background.js';
+import { rootDir } from '../server/config.js';
+import { startTestServer } from './helpers.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Ein Browser-Speicher im Gedächtnis
+function createStorage() {
+    const values = new Map();
+    return {
+        values,
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, String(value)),
+    };
+}
+
+// Eine Kamera, die sich die Aufrufe merkt
+function createCamera() {
+    const calls = [];
+    let processor = null;
+    return {
+        calls,
+        getProcessor: () => processor,
+        async setProcessor(next) {
+            calls.push('setzen');
+            await next.ready;
+            if (next.fails) throw new Error('WebAssembly nicht erlaubt');
+            processor = next;
+        },
+        async stopProcessor() {
+            calls.push('entfernen');
+            processor = null;
+        },
+    };
+}
+
+// Statt des großen Moduls: eine Erkennung, die nur die Aufrufe zählt
+function createModule() {
+    const created = [];
+    return {
+        created,
+        createBackgroundProcessor(options) {
+            const processor = {
+                options,
+                switches: [],
+                ready: Promise.resolve(),
+                fails: false,
+                async switchTo(next) {
+                    this.switches.push(next);
+                },
+            };
+            created.push(processor);
+            return processor;
+        },
+    };
+}
+
+function createSetup({ camera = createCamera(), catalog = [{ id: 'studio', name: 'Studio', datei: 'studio.png' }] } = {}) {
+    const storage = createStorage();
+    const module = createModule();
+    const events = [];
+    const manager = createBackgroundManager({
+        getCameraTrack: () => camera,
+        loadCatalog: async () => parseCatalog(catalog),
+        loadModule: async () => module,
+        storage,
+        notify: {
+            busy: (busy) => events.push(busy ? 'beschaeftigt' : 'fertig'),
+            error: (text) => events.push(`Fehler: ${text}`),
+            failure: (error) => events.push(error.message),
+        },
+    });
+    return { manager, camera, module, storage, events };
+}
+
+describe('Auswahl des Hintergrunds', () => {
+    it('liest gespeicherte Wahlen und verwirft Unsinn', () => {
+        assert.deepEqual(parseChoice(undefined), OFF);
+        assert.deepEqual(parseChoice('kein json'), OFF);
+        assert.deepEqual(parseChoice('{"typ":"aus"}'), OFF);
+        assert.deepEqual(parseChoice('{"typ":"bild"}'), OFF);
+        assert.deepEqual(parseChoice({ typ: 'weichzeichner' }), BLUR);
+        assert.deepEqual(parseChoice({ typ: 'bild', id: 'sonnenuntergang' }), { typ: 'bild', id: 'sonnenuntergang' });
+    });
+
+    it('nimmt keine Kennungen an, mit denen sich Adressen bauen ließen', () => {
+        for (const id of ['', '../studio', 'https://x', 'Studio', 'a b', 'x'.repeat(41), 42]) {
+            assert.deepEqual(parseChoice({ typ: 'bild', id }), OFF, `Kennung ${JSON.stringify(id)}`);
+        }
+    });
+
+    it('übersetzt das Verzeichnis in Adressen auf dem eigenen Server', () => {
+        const entries = parseCatalog([
+            { id: 'studio', name: 'Studio', datei: 'studio.png', klein: 'studio-klein.png' },
+            { id: 'ozean', name: '  Ozean  ', datei: 'ozean.PNG' },
+        ]);
+        assert.deepEqual(entries, [
+            { id: 'studio', name: 'Studio', image: `${CATALOG_DIR}/studio.png`, thumb: `${CATALOG_DIR}/studio-klein.png` },
+            { id: 'ozean', name: 'Ozean', image: `${CATALOG_DIR}/ozean.PNG`, thumb: `${CATALOG_DIR}/ozean.PNG` },
+        ]);
+    });
+
+    it('lädt im Verzeichnis keine fremden Adressen und keine Doppelten', () => {
+        assert.deepEqual(parseCatalog({ id: 'studio' }), []);
+        const entries = parseCatalog([
+            { id: 'ok', name: 'Ok', datei: 'ok.png' },
+            { id: 'fremd', name: 'Fremd', datei: 'https://boese.example/bild.png' },
+            { id: 'weg', name: 'Weg', datei: '../geheim.png' },
+            { id: 'skript', name: 'Skript', datei: 'bild.png?x=1' },
+            { id: 'ohne-datei', name: 'Ohne Datei' },
+            { id: 'ohne-namen', datei: 'x.png' },
+            { id: 'ok', name: 'Nochmal ok', datei: 'ok2.png' },
+            { id: OWN_IMAGE_ID, name: 'Eigen', datei: 'eigen.png' },
+            'kein Eintrag',
+        ]);
+        assert.deepEqual(
+            entries.map((entry) => entry.id),
+            ['ok'],
+        );
+    });
+
+    it('speichert die Wahl und das eigene Bild', () => {
+        const storage = createStorage();
+        assert.deepEqual(readChoice(storage), OFF);
+        assert.equal(readOwnImage(storage), null);
+
+        writeChoice(storage, BLUR);
+        writeOwnImage(storage, 'data:image/jpeg;base64,AAAA');
+        assert.deepEqual(readChoice(storage), BLUR);
+        assert.equal(readOwnImage(storage), 'data:image/jpeg;base64,AAAA');
+    });
+
+    it('übersteht einen gesperrten Browser-Speicher', () => {
+        const locked = {
+            getItem() {
+                throw new Error('gesperrt');
+            },
+            setItem() {
+                throw new Error('gesperrt');
+            },
+        };
+        assert.deepEqual(readChoice(locked), OFF);
+        assert.equal(readOwnImage(locked), null);
+        assert.doesNotThrow(() => writeChoice(locked, BLUR));
+        assert.equal(writeOwnImage(locked, 'data:image/png;base64,AAAA'), false);
+        assert.deepEqual(readChoice(null), OFF);
+    });
+
+    it('nennt der Erkennung Weichzeichner oder Bild', () => {
+        assert.deepEqual(processorOptions(BLUR, null), { mode: 'background-blur', blurRadius: BLUR_RADIUS });
+        assert.deepEqual(processorOptions({ typ: 'bild', id: 'studio' }, '/hintergruende/studio.png'), {
+            mode: 'virtual-background',
+            imagePath: '/hintergruende/studio.png',
+        });
+        assert.equal(processorOptions({ typ: 'bild', id: 'studio' }, null), null);
+        assert.equal(processorOptions(OFF, null), null);
+    });
+});
+
+describe('Erkennung an der Kamera', () => {
+    it('richtet den Weichzeichner ein und merkt sich die Wahl', async () => {
+        const { manager, camera, module, storage, events } = createSetup();
+
+        assert.equal(await manager.select(BLUR), true);
+        assert.equal(module.created.length, 1);
+        assert.equal(camera.getProcessor(), module.created[0]);
+        assert.deepEqual(module.created[0].options, { mode: 'background-blur', blurRadius: BLUR_RADIUS });
+        assert.equal(storage.getItem(STORAGE_KEY), '{"typ":"weichzeichner"}');
+        assert.equal(manager.choice, BLUR);
+        assert.equal(manager.isApplied, true);
+        assert.deepEqual(events, ['beschaeftigt', 'fertig']);
+    });
+
+    it('schaltet auf ein Bild um, ohne die Erkennung neu zu starten', async () => {
+        const { manager, module, events } = createSetup();
+
+        await manager.select(BLUR);
+        await manager.select({ typ: 'bild', id: 'studio' });
+        assert.equal(module.created.length, 1);
+        assert.deepEqual(module.created[0].switches, [
+            { mode: 'virtual-background', imagePath: '/hintergruende/studio.png' },
+        ]);
+        assert.equal(events.includes('beschaeftigt'), true);
+    });
+
+    it('nimmt die Erkennung bei "Ohne" wieder von der Kamera', async () => {
+        const { manager, camera, storage } = createSetup();
+
+        await manager.select(BLUR);
+        assert.equal(await manager.select(OFF), true);
+        assert.equal(camera.getProcessor(), null);
+        assert.deepEqual(camera.calls, ['setzen', 'entfernen']);
+        assert.equal(storage.getItem(STORAGE_KEY), '{"typ":"aus"}');
+        assert.equal(manager.isApplied, false);
+    });
+
+    it('lädt das Verzeichnis nur einmal', async () => {
+        let loaded = 0;
+        const manager = createBackgroundManager({
+            getCameraTrack: () => createCamera(),
+            loadCatalog: async () => {
+                loaded += 1;
+                return parseCatalog([{ id: 'a', name: 'A', datei: 'a.png' }]);
+            },
+            loadModule: async () => createModule(),
+        });
+        await manager.select({ typ: 'bild', id: 'a' });
+        await manager.apply();
+        await manager.select({ typ: 'bild', id: 'a' });
+        assert.equal(loaded, 1);
+        // Die Anzeige liest das geladene Verzeichnis über diese Eigenschaft
+        assert.deepEqual(
+            manager.catalog.map((entry) => entry.id),
+            ['a'],
+        );
+    });
+
+    it('behält die Wahl bei ausgeschalteter Kamera und richtet sie später ein', async () => {
+        let camera = null;
+        const storage = createStorage();
+        const module = createModule();
+        const manager = createBackgroundManager({
+            getCameraTrack: () => camera,
+            loadCatalog: async () => [],
+            loadModule: async () => module,
+            storage,
+        });
+
+        assert.equal(await manager.select(BLUR), true);
+        assert.equal(module.created.length, 0);
+        assert.equal(manager.choice, BLUR);
+
+        camera = createCamera();
+        await manager.apply();
+        assert.equal(module.created.length, 1);
+        assert.equal(camera.getProcessor(), module.created[0]);
+    });
+
+    it('stoppt die Erkennung bei ausgeschalteter Kamera, ohne die Wahl zu vergessen', async () => {
+        const { manager, camera, module } = createSetup();
+
+        await manager.select(BLUR);
+        await manager.pause();
+        assert.equal(camera.getProcessor(), null);
+        assert.equal(manager.isApplied, false);
+        assert.equal(manager.choice, BLUR);
+
+        await manager.apply();
+        assert.equal(module.created.length, 2);
+        assert.equal(camera.getProcessor(), module.created[1]);
+    });
+
+    it('setzt bei einem Fehler auf "Ohne" zurück und stellt das Kamerabild wieder her', async () => {
+        const camera = createCamera();
+        const module = createModule();
+        // Die Erkennung lässt sich nicht einrichten, etwa weil WebAssembly verboten ist
+        module.createBackgroundProcessor = (options) =>
+            Object.assign(createModule().createBackgroundProcessor(options), { fails: true });
+        const storage = createStorage();
+        const events = [];
+        const manager = createBackgroundManager({
+            getCameraTrack: () => camera,
+            loadCatalog: async () => [],
+            loadModule: async () => module,
+            storage,
+            notify: {
+                error: (text) => events.push(text),
+                failure: (error) => events.push(error.message),
+            },
+        });
+
+        assert.equal(await manager.select(BLUR), false);
+        assert.equal(manager.choice, OFF);
+        assert.equal(storage.getItem(STORAGE_KEY), '{"typ":"aus"}');
+        assert.equal(manager.isApplied, false);
+        assert.equal(camera.calls.filter((call) => call === 'entfernen').length, 1, 'halb eingerichtete Erkennung beseitigt');
+        assert.deepEqual(events, ['Der Hintergrund konnte nicht geladen werden.', 'WebAssembly nicht erlaubt']);
+    });
+
+    it('meldet ein Hintergrundbild, das es nicht mehr gibt', async () => {
+        const { manager, module, events } = createSetup({ catalog: [] });
+
+        assert.equal(await manager.select({ typ: 'bild', id: 'weg' }), false);
+        assert.equal(module.created.length, 0);
+        assert.equal(manager.choice, OFF);
+        assert.deepEqual(events, ['beschaeftigt', 'Fehler: Das Hintergrundbild ist nicht mehr vorhanden.', 'fertig']);
+    });
+
+    it('nimmt bei gescheitertem Umschalten auch den bisherigen Hintergrund von der Kamera', async () => {
+        const { manager, camera, module, events } = createSetup();
+        await manager.select(BLUR);
+        // Das neue Bild lässt sich nicht laden
+        module.created[0].switchTo = async () => {
+            throw new Error('Bild nicht ladbar');
+        };
+
+        assert.equal(await manager.select({ typ: 'bild', id: 'studio' }), false);
+        // Der Weichzeichner läuft nicht heimlich weiter, während die Wahl „aus" zeigt
+        assert.equal(camera.getProcessor(), null);
+        assert.equal(manager.isApplied, false);
+        assert.equal(manager.choice, OFF);
+        assert.deepEqual(camera.calls, ['setzen', 'entfernen']);
+        assert.deepEqual(
+            events.filter((event) => event.startsWith('Fehler') || event === 'Bild nicht ladbar'),
+            ['Fehler: Der Hintergrund konnte nicht geladen werden.', 'Bild nicht ladbar'],
+        );
+    });
+
+    it('nimmt den bisherigen Hintergrund weg, wenn das neue Bild nicht mehr vorhanden ist', async () => {
+        // Die Wahl nennt ein Bild, das das Verzeichnis nicht mehr führt
+        const { manager, camera, events } = createSetup({ catalog: [{ id: 'studio', name: 'Studio', datei: 'studio.png' }] });
+        await manager.select({ typ: 'bild', id: 'studio' });
+
+        assert.equal(await manager.select({ typ: 'bild', id: 'ozean' }), false);
+        // Das alte Bild läuft nicht heimlich weiter, während die Wahl „aus" zeigt
+        assert.equal(camera.getProcessor(), null);
+        assert.equal(manager.isApplied, false);
+        assert.equal(manager.choice, OFF);
+        assert.ok(events.includes('Fehler: Das Hintergrundbild ist nicht mehr vorhanden.'));
+    });
+
+    it('lässt einen Fehler beim Abnehmen den Ablauf nicht scheitern', async () => {
+        const { manager, camera, module, events } = createSetup();
+        await manager.select(BLUR);
+        camera.stopProcessor = async () => {
+            camera.calls.push('entfernen');
+            throw new Error('Spur schon beendet');
+        };
+
+        assert.equal(await manager.select(OFF), true);
+        assert.equal(manager.isApplied, false);
+
+        await manager.select(BLUR);
+        await assert.doesNotReject(manager.pause());
+        assert.equal(manager.isApplied, false);
+        assert.equal(events.filter((event) => event === 'Spur schon beendet').length, 2);
+    });
+
+    it('führt schnelle Wahlen nacheinander aus', async () => {
+        const { manager, module } = createSetup();
+        // Das Einrichten der ersten Erkennung dauert ein wenig
+        const create = module.createBackgroundProcessor;
+        module.createBackgroundProcessor = (options) => {
+            const processor = create(options);
+            if (module.created.length === 1) processor.ready = wait(30);
+            return processor;
+        };
+
+        const blur = manager.select(BLUR);
+        const image = manager.select({ typ: 'bild', id: 'studio' });
+        await Promise.all([blur, image]);
+
+        assert.equal(module.created.length, 1, 'nicht zwei Erkennungen zugleich');
+        assert.equal(module.created[0].switches.length, 1, 'erst nach dem Einrichten umgeschaltet');
+    });
+
+    it('nutzt das gespeicherte eigene Bild als Hintergrund', async () => {
+        const storage = createStorage();
+        storage.setItem(OWN_IMAGE_KEY, 'data:image/jpeg;base64,BILD');
+        const module = createModule();
+        const manager = createBackgroundManager({
+            getCameraTrack: () => createCamera(),
+            loadCatalog: async () => [],
+            loadModule: async () => module,
+            storage,
+        });
+
+        assert.equal(await manager.select({ typ: 'bild', id: OWN_IMAGE_ID }), true);
+        assert.deepEqual(module.created[0].options, { mode: 'virtual-background', imagePath: 'data:image/jpeg;base64,BILD' });
+    });
+});
+
+describe('Dateien für den Hintergrund', () => {
+    it('verweist das Verzeichnis nur auf vorhandene Bilder', () => {
+        const file = path.join(rootDir, 'public', 'hintergruende', 'verzeichnis.json');
+        const entries = parseCatalog(JSON.parse(fs.readFileSync(file, 'utf8')));
+
+        assert.ok(entries.length >= 1);
+        assert.equal(new Set(entries.map((entry) => entry.name)).size, entries.length, 'kein Name doppelt');
+        for (const entry of entries) {
+            for (const url of [entry.image, entry.thumb]) {
+                const image = path.join(rootDir, 'public', url);
+                assert.ok(fs.existsSync(image), `${url} fehlt`);
+                // PNG-Dateien beginnen mit dieser Kennung
+                assert.equal(fs.readFileSync(image).subarray(1, 4).toString(), 'PNG', `${url} ist kein PNG`);
+            }
+        }
+    });
+
+    it('liefert Verzeichnis, Bilder und Erkennungsmodell aus', async () => {
+        const running = await startTestServer();
+        try {
+            const catalog = await running.call('GET', '/hintergruende/verzeichnis.json');
+            assert.equal(catalog.status, 200);
+            assert.match(catalog.headers.get('content-type'), /application\/json/);
+            for (const entry of parseCatalog(catalog.body)) {
+                const image = await running.call('GET', entry.thumb);
+                assert.equal(image.status, 200, entry.thumb);
+                assert.match(image.headers.get('content-type'), /image\/png/);
+            }
+
+            const model = await fetch(`${running.origin}/hintergrund/selfie_segmenter.tflite`);
+            assert.equal(model.status, 200);
+            const bytes = Buffer.from(await model.arrayBuffer());
+            // Tensorflow-Modelle beginnen mit dieser Kennung
+            assert.equal(bytes.subarray(4, 8).toString(), 'TFL3');
+            assert.ok(bytes.length > 100_000);
+        } finally {
+            await running.close();
+        }
+    });
+
+    it('liefert die WebAssembly-Datei als application/wasm', async (context) => {
+        const file = path.join(rootDir, 'public', 'hintergrund', 'wasm', 'vision_wasm_internal.js');
+        if (!fs.existsSync(file)) return context.skip('erst nach npm run build vorhanden');
+
+        const running = await startTestServer();
+        try {
+            const loader = await running.call('GET', '/hintergrund/wasm/vision_wasm_internal.js');
+            assert.equal(loader.status, 200);
+            assert.match(loader.headers.get('content-type'), /javascript/);
+        } finally {
+            await running.close();
+        }
+    });
+});

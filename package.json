@@ -1,0 +1,32 @@
+{
+    "name": "meet",
+    "version": "0.1.0",
+    "description": "Videomeetings im Browser mit 6-stelliger Meeting-Zahl",
+    "main": "server/index.js",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "setup": "node scripts/setup.js",
+        "build": "node scripts/build-client.js",
+        "predev": "npm run build",
+        "dev": "node scripts/dev.js",
+        "livekit": "node scripts/livekit-local.js",
+        "prestart": "npm run build",
+        "start": "node server/index.js",
+        "hash-password": "node scripts/hash-password.js",
+        "test": "node --test test/*.test.js",
+        "test:e2e": "npm run build && node test/e2e/run.mjs",
+        "test:bilder": "node test/e2e/run.mjs --bilder",
+        "hintergruende": "node scripts/generate-backgrounds.js"
+    },
+    "dependencies": {
+        "express": "^5.3.0",
+        "livekit-server-sdk": "^2.20.2"
+    },
+    "devDependencies": {
+        "@livekit/track-processors": "^0.9.0",
+        "@mediapipe/tasks-vision": "^0.10.14",
+        "esbuild": "^0.28.2",
+        "livekit-client": "^2.26.3"
+    }
+}

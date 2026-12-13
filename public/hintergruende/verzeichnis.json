@@ -1,0 +1,8 @@
+[
+    { "id": "studio", "name": "Studio", "datei": "studio.png", "klein": "studio-klein.png" },
+    { "id": "polarlicht", "name": "Polarlicht", "datei": "polarlicht.png", "klein": "polarlicht-klein.png" },
+    { "id": "sonnenuntergang", "name": "Sonnenuntergang", "datei": "sonnenuntergang.png", "klein": "sonnenuntergang-klein.png" },
+    { "id": "ozean", "name": "Ozean", "datei": "ozean.png", "klein": "ozean-klein.png" },
+    { "id": "wald", "name": "Wald", "datei": "wald.png", "klein": "wald-klein.png" },
+    { "id": "weltraum", "name": "Weltraum", "datei": "weltraum.png", "klein": "weltraum-klein.png" }
+]

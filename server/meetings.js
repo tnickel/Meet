@@ -1,0 +1,73 @@
+import crypto from 'node:crypto';
+import { limits } from './config.js';
+
+export const CODE_PATTERN = /^\d{6}$/;
+
+// Entfernt Steuerzeichen, unsichtbare Trennzeichen und Richtungswechsel aus einem Text
+const stripControlChars = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '');
+
+// 'scheduled' | 'active' | 'ended' – manuell beendete Meetings bleiben beendet
+export function statusOf(meeting, now = Date.now()) {
+    if (meeting.endedAt) return 'ended';
+    if (now < Date.parse(meeting.startsAt)) return 'scheduled';
+    if (now < Date.parse(meeting.endsAt)) return 'active';
+    return 'ended';
+}
+
+// Liefert eine noch nicht vergebene 6-stellige Meeting-Zahl
+export function generateCode(isTaken, randomInt = crypto.randomInt) {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
+        const code = String(randomInt(100000, 1000000));
+        if (!isTaken(code)) return code;
+    }
+    throw new Error('Keine freie Meeting-Zahl gefunden.');
+}
+
+// Säubert den eingegebenen Namen. Liefert null, wenn nichts Brauchbares übrig bleibt.
+export function normalizeName(raw, maxLength = limits.nameMaxLength) {
+    if (typeof raw !== 'string') return null;
+    const collapsed = stripControlChars(raw).replace(/\s+/g, ' ').trim();
+    // Nach Zeichen statt nach UTF-16-Einheiten kürzen, damit kein Emoji zerfällt
+    const name = [...collapsed].slice(0, maxLength).join('').trim();
+    return name.length > 0 ? name : null;
+}
+
+export function normalizeTitle(raw, maxLength = limits.titleMaxLength) {
+    if (typeof raw !== 'string') return '';
+    return [...stripControlChars(raw).replace(/\s+/g, ' ').trim()].slice(0, maxLength).join('').trim();
+}
+
+// Prüft den Zeitraum eines neuen Meetings. Liefert die gefundenen Fehlermeldungen.
+// Zeitangabe mit Zeitzone (Z oder +01:00). Ohne Zone wäre sie von der Ortszeit des
+// Servers abhängig, und der läuft auf dem Server in einer anderen als im Browser.
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+export function validateWindow({ startsAt, endsAt }, now = Date.now()) {
+    if (typeof startsAt !== 'string' || typeof endsAt !== 'string') {
+        return ['Bitte Anfang und Ende des Meetings angeben.'];
+    }
+    const start = Date.parse(startsAt);
+    const end = Date.parse(endsAt);
+    if (!INSTANT.test(startsAt) || !INSTANT.test(endsAt) || Number.isNaN(start) || Number.isNaN(end)) {
+        return ['Bitte Anfang und Ende des Meetings angeben.'];
+    }
+
+    const errors = [];
+    const minutes = (end - start) / 60_000;
+    if (start >= end) errors.push('Das Ende muss nach dem Anfang liegen.');
+    else if (minutes < limits.meetingMinMinutes) {
+        errors.push(`Ein Meeting dauert mindestens ${limits.meetingMinMinutes} Minuten.`);
+    } else if (minutes > limits.meetingMaxMinutes) {
+        errors.push(`Ein Meeting dauert höchstens ${limits.meetingMaxMinutes / 60} Stunden.`);
+    }
+    if (end <= now) errors.push('Das Ende muss in der Zukunft liegen.');
+    return errors;
+}
+
+export function adminMeeting(meeting, baseUrl, now = Date.now()) {
+    return {
+        ...meeting,
+        status: statusOf(meeting, now),
+        url: `${baseUrl}/${meeting.code}`,
+    };
+}

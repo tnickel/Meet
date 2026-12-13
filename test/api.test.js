@@ -1,0 +1,805 @@
+import assert from 'node:assert/strict';
+import { afterEach, describe, it } from 'node:test';
+import { createApp } from '../server/app.js';
+import { ADMIN_PASSWORD, BASE_TIME, FakeLiveKit, captureLog, meetingData, minutesFromNow, newStore, startTestServer, testConfig } from './helpers.js';
+
+const servers = [];
+async function start(options) {
+    const running = await startTestServer(options);
+    servers.push(running);
+    return running;
+}
+afterEach(async () => {
+    await Promise.all(servers.splice(0).map((running) => running.close()));
+});
+
+const createBody = (minutes = 60) => ({
+    title: 'Kundentermin',
+    startsAt: minutesFromNow(0),
+    endsAt: minutesFromNow(minutes),
+});
+
+// Ein Test-Server mit angemeldeter Verwaltung
+async function signedIn(options) {
+    const running = await start(options);
+    await running.login();
+    return running;
+}
+
+describe('Sicherheitskopfzeilen', () => {
+    it('setzt die Schutzmechanismen für alle Antworten', async () => {
+        const { call } = await start();
+        const response = await call('GET', '/api/health');
+
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
+        // Neben der Leitung (ws://) auch dieselbe Adresse über http://: die fragt die
+        // LiveKit-Bibliothek beim Wiederverbinden zuerst ab (/rtc/v1/validate)
+        assert.match(response.headers.get('content-security-policy'), /connect-src 'self' ws:\/\/localhost:7880 http:\/\/localhost:7880(;|$)/);
+        // Erlaubt ist ausschließlich WebAssembly (für die Hintergrund-Erkennung), weder
+        // eingebetteter Skripttext noch eval
+        assert.match(response.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval'/);
+        assert.doesNotMatch(response.headers.get('content-security-policy'), /'(unsafe-inline|unsafe-eval)'/);
+        assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+        assert.equal(response.headers.get('x-frame-options'), 'DENY');
+        assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        assert.equal(response.headers.get('x-powered-by'), null);
+    });
+
+    it('erlaubt für LiveKit auch die gleiche Adresse über https, wie auf dem Server', async () => {
+        const { call } = await start({ config: testConfig({ livekit: { ...testConfig().livekit, publicUrl: 'wss://meet.example' } }) });
+        assert.match((await call('GET', '/api/health')).headers.get('content-security-policy'), /connect-src 'self' wss:\/\/meet\.example https:\/\/meet\.example(;|$)/);
+    });
+
+    it('sendet HSTS nur bei HTTPS', async () => {
+        const { call } = await start({ config: testConfig({ secureCookies: true, baseUrl: 'https://meet.example' }) });
+        assert.equal((await call('GET', '/api/health')).headers.get('strict-transport-security'), 'max-age=31536000');
+    });
+});
+
+describe('Beitreten (/api/join)', () => {
+    const join = (running, body, headers) => running.call('POST', '/api/join', { body, headers, keepCookie: false });
+    const active = (running, extra) =>
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30), { title: 'Geheim', ...extra }));
+
+    it('liefert Token und Serveradresse für ein laufendes Meeting', async () => {
+        const running = await start();
+        active(running);
+        const response = await join(running, { code: ' 123456 ', name: ' Anna  Schmidt ' });
+
+        assert.equal(response.status, 200);
+        assert.equal(response.body.url, 'ws://localhost:7880');
+        assert.equal(response.body.token, 'token-1');
+        assert.deepEqual(response.body.meeting, {
+            code: '123456',
+            endsAt: minutesFromNow(30),
+            maxParticipants: 5,
+        });
+        // Der Titel ist intern und den Gästen nicht zu zeigen
+        assert.equal(JSON.stringify(response.body).includes('Geheim'), false);
+        assert.equal(running.livekit.rooms.has('123456'), true);
+    });
+
+    it('lehnt unbekannte und ungültige Angaben ab', async () => {
+        const running = await start();
+        active(running);
+        assert.equal((await join(running, { code: '654321', name: 'Anna' })).status, 404);
+        assert.equal((await join(running, { code: '12345', name: 'Anna' })).status, 400);
+        assert.equal((await join(running, { code: 'abcdef', name: 'Anna' })).status, 400);
+        assert.equal((await join(running, { code: '123456', name: '   ' })).status, 400);
+        assert.equal((await join(running, { code: '123456' })).status, 400);
+        assert.equal(running.livekit.tokens.length, 0);
+    });
+
+    it('lehnt vor Beginn ab und nennt den Anfang', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(15), minutesFromNow(45)));
+        const response = await join(running, { code: '123456', name: 'Anna' });
+        assert.equal(response.status, 409);
+        assert.equal(response.body.startsAt, minutesFromNow(15));
+        assert.equal(running.livekit.tokens.length, 0);
+    });
+
+    it('lehnt nach dem Zeitraum ab', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(-45), minutesFromNow(-1)));
+        const response = await join(running, { code: '123456', name: 'Anna' });
+        assert.equal(response.status, 410);
+        assert.equal(running.livekit.tokens.length, 0);
+    });
+
+    it('lehnt ein vom Admin beendetes Meeting ab', async () => {
+        const running = await start();
+        active(running, { endedAt: minutesFromNow(-2) });
+        assert.equal((await join(running, { code: '123456', name: 'Anna' })).status, 410);
+    });
+
+    it('begrenzt die Gültigkeit des Tokens auf den Zeitraum', async () => {
+        const running = await start();
+        running.store.add(meetingData('111111', minutesFromNow(0), minutesFromNow(120)));
+        running.store.add(meetingData('222222', minutesFromNow(0), minutesFromNow(5)));
+        running.store.add(meetingData('333333', minutesFromNow(0), minutesFromNow(0.5)));
+        await join(running, { code: '111111', name: 'Anna' });
+        await join(running, { code: '222222', name: 'Anna' });
+        await join(running, { code: '333333', name: 'Anna' });
+        assert.deepEqual(running.livekit.tokens.map((token) => token.ttlSeconds), [600, 300, 60]);
+    });
+
+    it('lehnt ab, wenn das Meeting voll ist', async () => {
+        const running = await start();
+        active(running);
+        running.livekit.join('123456', 'a');
+        running.livekit.join('123456', 'b');
+        running.livekit.join('123456', 'c');
+        running.livekit.join('123456', 'd');
+        const last = await join(running, { code: '123456', name: 'Fünfter' });
+        assert.equal(last.status, 200);
+        // Der fünfte Teilnehmer ist jetzt tatsächlich im Raum
+        running.livekit.join('123456', 'e');
+
+        const sixth = await join(running, { code: '123456', name: 'Sechster' });
+        assert.equal(sixth.status, 403);
+        assert.match(sixth.body.error, /voll \(maximal 5 Personen\)/);
+        assert.equal(running.livekit.tokens.length, 1);
+    });
+
+    it('meldet einen nicht erreichbaren LiveKit-Server', async () => {
+        const running = await start();
+        active(running);
+        running.livekit.failNext = true;
+        const response = await join(running, { code: '123456', name: 'Anna' });
+        assert.equal(response.status, 503);
+        assert.match(response.body.error, /nicht erreichbar/);
+    });
+
+    it('drosselt zu viele Versuche je Adresse', async () => {
+        const running = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = (address) => join(running, { code: '654321', name: 'Anna' }, { 'X-Forwarded-For': address });
+
+        for (let i = 0; i < 20; i += 1) assert.equal((await attempt('203.0.113.5')).status, 404);
+        const blocked = await attempt('203.0.113.5');
+        assert.equal(blocked.status, 429);
+        assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+
+        // Andere Adresse und direkter Zugriff sind nicht betroffen
+        assert.equal((await attempt('203.0.113.6')).status, 404);
+        assert.equal((await join(running, { code: '654321', name: 'Anna' })).status, 404);
+
+        // Bei IPv6 zählt der Adressblock als eine Adresse
+        for (let i = 0; i < 20; i += 1) assert.equal((await attempt('2001:db8::1')).status, 404);
+        assert.equal((await attempt('2001:db8::2')).status, 429);
+        assert.equal((await attempt('2001:db8:0:1::1')).status, 404);
+    });
+});
+
+describe('Admin-Anmeldung', () => {
+    // Ein Anmeldeversuch von einer bestimmten Adresse, ohne eine Sitzung mitzunehmen
+    const attemptWith = (call) => (password, address, username = 'admin') =>
+        call('POST', '/api/admin/login', {
+            body: { username, password },
+            headers: { 'X-Forwarded-For': address },
+            keepCookie: false,
+        });
+
+    it('schützt die Verwaltung vor Unangemeldeten', async () => {
+        const { call } = await start();
+        assert.equal((await call('GET', '/api/admin/meetings', { keepCookie: false })).status, 401);
+        assert.equal((await call('GET', '/api/admin/session', { keepCookie: false })).status, 401);
+        assert.equal((await call('POST', '/api/admin/meetings', { body: createBody(), keepCookie: false })).status, 401);
+        assert.equal((await call('POST', '/api/admin/meetings/123456/end', { keepCookie: false })).status, 401);
+    });
+
+    it('lehnt falsche Zugangsdaten ohne Sitzung ab', async () => {
+        const { call, clock } = await start();
+        for (const body of [
+            { username: 'admin', password: 'falsches-passwort-123' },
+            { username: 'root', password: 'richtiges-passwort-123' },
+            { username: 'admin', password: '' },
+            {},
+        ]) {
+            // Wartezeiten nach Fehlversuchen haben eigene Tests; hier zählt nur die Antwort
+            clock.now += 15 * 60_000;
+            const response = await call('POST', '/api/admin/login', { body, keepCookie: false });
+            assert.equal(response.status, 401);
+            assert.equal(response.headers.get('set-cookie'), null);
+        }
+    });
+
+    it('setzt beim Anmelden einen schwer ausspähbaren Cookie', async () => {
+        const { call, login, cookie } = await start();
+        const response = await login();
+        assert.equal(response.status, 200);
+        assert.equal(response.body.user, 'admin');
+
+        const setCookie = response.headers.get('set-cookie');
+        assert.match(setCookie, /^meet_session=\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+;/);
+        assert.match(setCookie, /HttpOnly/);
+        assert.match(setCookie, /SameSite=Strict/);
+        assert.match(setCookie, /Path=\//);
+        assert.match(setCookie, /Max-Age=28800/);
+        assert.doesNotMatch(setCookie, /Secure/);
+        assert.equal(cookie.includes(response.body.user), false);
+    });
+
+    it('setzt Secure nur bei HTTPS, und dort einen Namen, den nur diese Seite selbst setzen darf', async () => {
+        const secure = await start({ config: testConfig({ secureCookies: true, baseUrl: 'https://meet.example' }) });
+        // Die Vorsilbe __Host- nimmt der Browser nur von dieser einen Seite an: Keine andere
+        // Seite derselben Domain kann ein Cookie unter diesem Namen unterschieben und so
+        // die Anmeldung lahmlegen. Dafür verlangt er Secure, Path=/ und kein Domain
+        assert.match(
+            (await secure.login()).headers.get('set-cookie'),
+            /^__Host-meet_session=\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=28800; Secure$/,
+        );
+
+        // Ohne HTTPS (lokal) würde der Browser diese Vorsilbe nicht annehmen
+        const local = await start();
+        assert.match((await local.login()).headers.get('set-cookie'), /^meet_session=\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+;/);
+    });
+
+    it('lässt die Sitzung nach 8 Stunden ablaufen', async () => {
+        const { call, login, clock } = await start();
+        await login();
+        assert.equal((await call('GET', '/api/admin/session')).status, 200);
+        clock.now = BASE_TIME + 8 * 60 * 60_000;
+        assert.equal((await call('GET', '/api/admin/session')).status, 401);
+    });
+
+    it('macht die Sitzung beim Abmelden ungültig', async () => {
+        const { call, login, cookie } = await start();
+        await login();
+        const oldCookie = cookie;
+
+        const logout = await call('POST', '/api/admin/logout');
+        assert.equal(logout.status, 200);
+        assert.match(logout.headers.get('set-cookie'), /meet_session=;/);
+        assert.equal((await call('GET', '/api/admin/session')).status, 401);
+
+        // Auch wer den alten Wert kopiert hat, kommt nicht mehr hinein
+        const replay = await call('GET', '/api/admin/session', { headers: { Cookie: oldCookie }, keepCookie: false });
+        assert.equal(replay.status, 401);
+    });
+
+    it('verlangt nach dem dritten Fehler eine Wartezeit, in der auch das richtige Passwort nicht zählt', async () => {
+        const { call, clock } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+
+        for (let i = 1; i <= 2; i += 1) {
+            const response = await attempt('falsches-passwort-123', '203.0.113.9');
+            assert.equal(response.status, 401);
+            assert.equal(response.body.retryAfterSec, undefined);
+        }
+        // Der dritte Fehler wird noch geprüft – und bringt die Wartezeit mit
+        const third = await attempt('falsches-passwort-123', '203.0.113.9');
+        assert.equal(third.status, 401);
+        assert.equal(third.body.retryAfterSec, 30);
+
+        const blocked = await attempt('richtiges-passwort-123', '203.0.113.9');
+        assert.equal(blocked.status, 429);
+        assert.equal(blocked.headers.get('retry-after'), '30');
+        assert.equal(blocked.headers.get('set-cookie'), null);
+        assert.match(blocked.body.error, /Bitte 30 Sekunden warten/);
+
+        // Nach der Wartezeit ist das richtige Passwort wieder willkommen
+        clock.now += 30_000;
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.9')).status, 200);
+    });
+
+    it('verdoppelt die Wartezeit mit jedem weiteren Fehler, höchstens 15 Minuten', async () => {
+        const { call, clock } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+        const waits = [];
+        for (let i = 0; i < 9; i += 1) {
+            const response = await attempt('falsches-passwort-123', '203.0.113.9');
+            assert.equal(response.status, 401);
+            waits.push(response.body.retryAfterSec ?? 0);
+            // Wer raten will, muss jede Wartezeit abwarten, ehe wieder geprüft wird
+            clock.now += (response.body.retryAfterSec ?? 0) * 1000;
+        }
+        assert.deepEqual(waits, [0, 0, 30, 60, 120, 240, 480, 900, 900]);
+    });
+
+    it('setzt die Wartezeit nach einer Stunde ohne Fehler oder nach einer Anmeldung zurück', async () => {
+        const { call, clock } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+        const fails = async () => {
+            const response = await attempt('falsches-passwort-123', '203.0.113.9');
+            assert.equal(response.status, 401);
+            clock.now += (response.body.retryAfterSec ?? 0) * 1000;
+            return response.body.retryAfterSec;
+        };
+
+        // Fünfter Fehler: 2 Minuten, sechster: 4 Minuten
+        for (let i = 0; i < 5; i += 1) await fails();
+        assert.equal(await fails(), 240);
+        // Eine Stunde später ist alles vergessen: wieder drei frei, wieder 30 Sekunden
+        clock.now += 60 * 60_000;
+        assert.equal(await fails(), undefined);
+        assert.equal(await fails(), undefined);
+        assert.equal(await fails(), 30);
+
+        // Die richtige Anmeldung stellt zurück
+        clock.now += 30_000;
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.9')).status, 200);
+        assert.equal(await fails(), undefined);
+        assert.equal(await fails(), undefined);
+        assert.equal(await fails(), 30);
+    });
+
+    it('zählt bei IPv6 einen Adressblock als einen Urheber', async () => {
+        const { call } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+        for (let i = 0; i < 3; i += 1) assert.equal((await attempt('falsches-passwort-123', '2001:db8:1:2::1')).status, 401);
+
+        // Eine andere Adresse im selben Block wartet mit
+        const sameBlock = await attempt('richtiges-passwort-123', '2001:db8:1:2:99:88:77:66');
+        assert.equal(sameBlock.status, 429);
+        assert.equal(sameBlock.headers.get('retry-after'), '30');
+        // Ein anderer Block und IPv4 sind frei
+        assert.equal((await attempt('richtiges-passwort-123', '2001:db8:1:3::1')).status, 200);
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.9')).status, 200);
+    });
+
+    it('zählt von der gemeldeten Adresse nur den Teil, den nginx selbst ergänzt hat', async () => {
+        const { call } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+        for (let i = 0; i < 3; i += 1) assert.equal((await attempt('falsches-passwort-123', '203.0.113.9')).status, 401);
+
+        // Ein Besucher kann vor den von nginx ergänzten Teil eigene Angaben setzen. Die
+        // letzte aber setzt nginx, und nur sie zählt: Die Wartezeit gilt weiter
+        assert.equal((await attempt('richtiges-passwort-123', '198.51.100.7, 203.0.113.9')).status, 429);
+        assert.equal((await attempt('richtiges-passwort-123', '127.0.0.1, 203.0.113.9')).status, 429);
+    });
+
+    it('meldet auch an, wenn mehrere richtige Anmeldungen gleichzeitig kommen', async () => {
+        const { call } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+        // Die Prüfungen laufen nur zu zweit gleichzeitig; die übrigen müssen warten und dürfen nicht hängen bleiben
+        const burst = await Promise.all(Array.from({ length: 8 }, (_, i) => attempt(ADMIN_PASSWORD, `203.0.113.${60 + i}`)));
+        assert.deepEqual(
+            burst.map((response) => response.status),
+            Array(8).fill(200),
+        );
+    });
+
+    it('pausiert die Anmeldung für alle, wenn aus drei Adressen geraten wird', async () => {
+        const { call, clock } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+
+        // Je Adresse drei Fehler: pausiert je Adresse, aber noch nicht für alle
+        for (const address of ['203.0.113.21', '203.0.113.22', '203.0.113.23']) {
+            for (let i = 0; i < 3; i += 1) assert.equal((await attempt('falsches-passwort-123', address)).status, 401);
+        }
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.24')).status, 200);
+
+        // Der zehnte Fehler aus einer vierten Adresse: jetzt ruht die Anmeldung für alle,
+        // auch mit dem richtigen Passwort und von einer Adresse, die nie etwas falsch machte
+        assert.equal((await attempt('falsches-passwort-123', '203.0.113.24')).status, 401);
+        const paused = await attempt('richtiges-passwort-123', '203.0.113.99');
+        assert.equal(paused.status, 429);
+        assert.equal(paused.headers.get('retry-after'), '900');
+        assert.equal(paused.headers.get('set-cookie'), null);
+        assert.match(paused.body.error, /pausiert für alle: Bitte 15 Minuten warten/);
+
+        // Nach einer Viertelstunde ist es vorbei
+        clock.now += 15 * 60_000;
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.99')).status, 200);
+    });
+
+    it('kann von einer einzelnen Adresse nie die Pause für alle auslösen', async () => {
+        const { call, clock } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+
+        // Mehr als drei Stunden ununterbrochen, immer sobald die Wartezeit um ist
+        for (let round = 0; round < 20; round += 1) {
+            const response = await attempt('falsches-passwort-123', '203.0.113.9');
+            assert.equal(response.status, 401);
+            clock.now += (response.body.retryAfterSec ?? 0) * 1000;
+            // Ein anderer kommt jederzeit mit dem richtigen Passwort hinein
+            assert.equal((await attempt('richtiges-passwort-123', '203.0.113.10')).status, 200);
+        }
+    });
+
+    it('protokolliert Fehlversuche und Wartezeiten mit Adresse, aber ohne Name und Passwort', async () => {
+        const { log, lines } = captureLog();
+        const { call } = await start({ config: testConfig({ trustProxy: true }), log });
+        const attempt = attemptWith(call);
+        for (let i = 0; i < 3; i += 1) await attempt('falsches-passwort-123', '203.0.113.9');
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.9')).status, 429);
+
+        const text = lines.map((line) => `${line.level} ${line.text}`).join('\n');
+        assert.match(text, /warn Anmeldung fehlgeschlagen \(203\.0\.113\.9\)/);
+        assert.match(text, /warn Anmeldung für diese Adresse pausiert: Wartezeit 30 Sekunden nach 3 Fehlversuchen \(203\.0\.113\.9\)/);
+        assert.match(text, /warn Anmeldung abgewiesen: Wartezeit nach Fehlversuchen, noch 30 Sekunden \(203\.0\.113\.9\)/);
+        assert.equal(lines.length, 5);
+        assert.equal(text.includes('passwort'), false);
+        assert.equal(text.includes('admin'), false);
+    });
+
+    it('gibt auch bei fünfzig gleichzeitigen Anfragen nur drei Prüfungen je Adresse frei', async () => {
+        const { call } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+
+        // Wer hundert Anfragen auf einmal schickt, darf nicht hundertmal raten: Die Entscheidung
+        // fällt, bevor das Passwort geprüft wird, nicht erst danach
+        const burst = await Promise.all(Array.from({ length: 50 }, () => attempt('falsches-passwort-123', '203.0.113.9')));
+        assert.equal(burst.filter((response) => response.status === 401).length, 3);
+        assert.equal(burst.filter((response) => response.status === 429).length, 47);
+        assert.ok(burst.filter((response) => response.status === 429).every((response) => Number(response.headers.get('retry-after')) >= 1));
+        assert.equal((await attempt('richtiges-passwort-123', '203.0.113.9')).status, 429);
+    });
+
+    it('prüft bei einem gleichzeitigen Ansturm aus zehn Adressen genau zehn Versuche, dann pausiert die Anmeldung für alle', async () => {
+        const { call } = await start({ config: testConfig({ trustProxy: true }) });
+        const attempt = attemptWith(call);
+        const addresses = Array.from({ length: 10 }, (_, i) => `203.0.113.${20 + i}`);
+
+        const burst = await Promise.all(addresses.flatMap((address) => [1, 2, 3].map(() => attempt('falsches-passwort-123', address))));
+        assert.equal(burst.filter((response) => response.status === 401).length, 10);
+        assert.equal(burst.filter((response) => response.status === 429).length, 20);
+        const paused = await attempt('richtiges-passwort-123', '203.0.113.99');
+        assert.equal(paused.status, 429);
+        assert.equal(paused.headers.get('retry-after'), '900');
+    });
+
+    it('glaubt eine gemeldete Adresse nur, wenn die Anfrage vom eigenen Server kommt', () => {
+        const build = (trustProxy) => createApp({ config: testConfig({ trustProxy }), store: newStore(), livekit: new FakeLiveKit() });
+        const trust = build(true).get('trust proxy fn');
+
+        // nginx auf demselben Server darf die Adresse des Besucher melden
+        assert.equal(trust('127.0.0.1', 0), true);
+        assert.equal(trust('::1', 0), true);
+        assert.equal(trust('::ffff:127.0.0.1', 0), true);
+        // Kommt die Anfrage von irgendwo anders, ist das die Adresse des Besuchers, und
+        // eine mitgeschickte Angabe dazu ändert nichts
+        assert.equal(trust('203.0.113.9', 0), false);
+        assert.equal(trust('10.0.0.2', 0), false);
+        // Ohne den Schalter wird nie eine gemeldete Adresse geglaubt
+        assert.equal(build(false).get('trust proxy fn')('127.0.0.1', 0), false);
+    });
+
+    it('kennt die geschützten Schnittstellen nur in genau einer Schreibweise', async () => {
+        const { call } = await start({ config: testConfig({ trustProxy: true }) });
+        // nginx begrenzt /api/join und /api/admin/login als exakte Fundstellen. Eine andere
+        // Schreibweise desselben Wegs muss deshalb auch beim Backend nirgends hinführen
+        for (const url of ['/API/ADMIN/LOGIN', '/api/admin/login/', '/api/join/', '/API/JOIN']) {
+            const response = await call('POST', url, {
+                body: { username: 'admin', password: ADMIN_PASSWORD, code: '123456', name: 'Anna' },
+                keepCookie: false,
+            });
+            assert.equal(response.status, 404, url);
+            assert.equal(response.headers.get('set-cookie'), null);
+        }
+    });
+
+    it('meldet nach einem Neustart des Backends jeden erneut an', async () => {
+        const config = testConfig();
+        const before = await start({ config });
+        await before.login();
+        const oldCookie = before.cookie;
+
+        // Ein neuer Prozess mit denselben Einstellungen, wie nach einem Update
+        const after = await start({ config });
+        const response = await after.call('GET', '/api/admin/meetings', { headers: { Cookie: oldCookie }, keepCookie: false });
+        assert.equal(response.status, 401);
+        assert.equal((await after.login()).status, 200);
+    });
+
+    it('fasst abgewiesene Anmeldeversuche in der Wartezeit zusammen, statt das Protokoll fluten zu lassen', async () => {
+        const { log, lines } = captureLog();
+        const { call } = await start({ config: testConfig({ trustProxy: true }), log });
+        const attempt = attemptWith(call);
+        for (let i = 0; i < 3; i += 1) await attempt('falsches-passwort-123', '203.0.113.9');
+        lines.length = 0;
+
+        // Wer während der Wartezeit hämmert, bekommt immer „nein", darf aber keine 80 Zeilen erzeugen
+        for (let i = 0; i < 80; i += 1) assert.equal((await attempt('falsches-passwort-123', '203.0.113.9')).status, 429);
+        const refused = lines.filter((line) => line.text.includes('abgewiesen'));
+        assert.equal(refused.filter((line) => !line.text.includes('unterdrückt')).length, 30);
+        assert.equal(refused.filter((line) => line.text.includes('unterdrückt')).length, 1);
+    });
+});
+
+describe('Admin: Meetings verwalten', () => {
+    it('legt ein Meeting mit 6-stelliger Zahl und Link an', async () => {
+        const { call } = await signedIn({ config: testConfig({ baseUrl: 'https://meet.example', secureCookies: true }) });
+        const response = await call('POST', '/api/admin/meetings', { body: createBody(45) });
+
+        assert.equal(response.status, 201);
+        assert.match(response.body.meeting.code, /^\d{6}$/);
+        assert.equal(response.body.meeting.title, 'Kundentermin');
+        assert.equal(response.body.meeting.status, 'active');
+        assert.equal(response.body.meeting.url, `https://meet.example/${response.body.meeting.code}`);
+        assert.equal(response.body.meeting.participants, 0);
+    });
+
+    it('vergibt keine Zahl doppelt', async () => {
+        const { call } = await signedIn();
+        const codes = new Set();
+        for (let i = 0; i < 25; i += 1) {
+            const response = await call('POST', '/api/admin/meetings', { body: createBody(10 + i) });
+            codes.add(response.body.meeting.code);
+        }
+        assert.equal(codes.size, 25);
+    });
+
+    it('lehnt unsinnige Zeiträume ab', async () => {
+        const { call } = await signedIn();
+        const cases = [
+            { startsAt: minutesFromNow(30), endsAt: minutesFromNow(10) },
+            { startsAt: minutesFromNow(0), endsAt: minutesFromNow(2) },
+            { startsAt: minutesFromNow(0), endsAt: minutesFromNow(25 * 60) },
+            { startsAt: minutesFromNow(-60), endsAt: minutesFromNow(-5) },
+            { startsAt: 'morgen', endsAt: minutesFromNow(30) },
+            {},
+        ];
+        for (const body of cases) {
+            const response = await call('POST', '/api/admin/meetings', { body });
+            assert.equal(response.status, 400, JSON.stringify(body));
+            assert.ok(response.body.error.length > 5);
+        }
+    });
+
+    it('listet Meetings mit Zustand und Belegung', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('222222', minutesFromNow(-20), minutesFromNow(40), { title: 'Jetzt' }));
+        running.store.add(meetingData('111111', minutesFromNow(60), minutesFromNow(90), { title: 'Später' }));
+        running.store.add(meetingData('333333', minutesFromNow(-90), minutesFromNow(-30), { title: 'Vorbei' }));
+        running.livekit.join('222222', 'a');
+
+        const response = await running.call('GET', '/api/admin/meetings');
+        assert.equal(response.status, 200);
+        assert.equal(response.body.maxParticipants, 5);
+        // Gelistet in der Reihenfolge des Anfangs
+        assert.deepEqual(
+            response.body.meetings.map(({ code, title, status, participants }) => ({ code, title, status, participants })),
+            [
+                { code: '333333', title: 'Vorbei', status: 'ended', participants: 0 },
+                { code: '222222', title: 'Jetzt', status: 'active', participants: 1 },
+                { code: '111111', title: 'Später', status: 'scheduled', participants: 0 },
+            ],
+        );
+    });
+
+    it('beendet ein Meeting und wirft alle raus', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        running.livekit.join('123456', 'a');
+
+        const response = await running.call('POST', '/api/admin/meetings/123456/end');
+        assert.equal(response.status, 200);
+        assert.equal(response.body.meeting.status, 'ended');
+        assert.equal(response.body.meeting.endedAt, minutesFromNow(0));
+        assert.equal(response.body.meeting.closedAt, minutesFromNow(0));
+        assert.deepEqual(running.livekit.deleted, ['123456']);
+        assert.equal((await running.call('POST', '/api/join', { body: { code: '123456', name: 'Anna' } })).status, 410);
+        assert.equal((await running.call('POST', '/api/admin/meetings/654321/end')).status, 404);
+    });
+
+    it('beendet ein Meeting auch, wenn LiveKit gerade nicht erreichbar ist', async () => {
+        const running = await signedIn();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        running.livekit.failNext = true;
+
+        const response = await running.call('POST', '/api/admin/meetings/123456/end');
+        assert.equal(response.status, 200);
+        assert.equal(response.body.meeting.status, 'ended');
+        // Den Raum räumt später der Scheduler auf
+        assert.equal(response.body.meeting.closedAt, undefined);
+    });
+});
+
+describe('Herkunftsprüfung', () => {
+    it('lehnt ändernde Anfragen von fremden Seiten ab', async () => {
+        const running = await start();
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+
+        const foreign = await running.call('POST', '/api/join', {
+            body: { code: '123456', name: 'Anna' },
+            headers: { Origin: 'https://boese.example' },
+            keepCookie: false,
+        });
+        assert.equal(foreign.status, 403);
+
+        const own = await running.call('POST', '/api/join', {
+            body: { code: '123456', name: 'Anna' },
+            headers: { Origin: 'http://meet.test' },
+            keepCookie: false,
+        });
+        assert.equal(own.status, 200);
+        // Lesezugriffe von fremden Seiten sind erlaubt, etwa für die Zustandsprüfung
+        assert.equal((await running.call('GET', '/api/health', { headers: { Origin: 'https://boese.example' } })).status, 200);
+    });
+
+    it('schützt ändernde Anfragen unabhängig von der Methode', async () => {
+        const { call, origin } = await start();
+        for (const method of ['PUT', 'PATCH', 'DELETE']) {
+            const response = await fetch(`${origin}/api/join`, { method, headers: { Origin: 'https://boese.example' } });
+            assert.equal(response.status, 403, method);
+        }
+        // Ohne Herkunft gibt es keinen Grund zur Annahme einer Fremdseite; die Route fehlt dann trotzdem
+        assert.equal((await fetch(`${origin}/api/join`, { method: 'PUT' })).status, 404);
+    });
+
+    it('schützt auch die Anmeldung', async () => {
+        const { call } = await start();
+        const response = await call('POST', '/api/admin/login', {
+            body: { username: 'admin', password: 'richtiges-passwort-123' },
+            headers: { Origin: 'https://boese.example' },
+            keepCookie: false,
+        });
+        assert.equal(response.status, 403);
+    });
+});
+
+describe('Seiten und Fehlerfälle', () => {
+    it('liefert die Einstiegsseite für / und /<6-stellige Zahl>', async () => {
+        const { call } = await start();
+        for (const url of ['/', '/123456', '/123456/']) {
+            const response = await call('GET', url);
+            assert.equal(response.status, 200, url);
+            assert.match(response.headers.get('content-type'), /text\/html/);
+            assert.equal(response.headers.get('cache-control'), 'no-cache');
+        }
+        assert.match((await call('GET', '/')).text, /id="join-form"/);
+    });
+
+    it('liefert die Verwaltungsseite unter /admin', async () => {
+        const { call } = await start();
+        const response = await call('GET', '/admin');
+        assert.equal(response.status, 200);
+        assert.match(response.text, /id="login-form"/);
+    });
+
+    it('antwortet auf Unbekanntes mit 404', async () => {
+        const { call } = await start();
+        assert.equal((await call('GET', '/12345')).status, 404);
+        assert.equal((await call('GET', '/1234567')).status, 404);
+        const api = await call('GET', '/api/unbekannt');
+        assert.equal(api.status, 404);
+        assert.deepEqual(api.body, { error: 'Nicht gefunden.' });
+    });
+
+    it('lehnt kaputte und übergroße Anfragen ab', async () => {
+        const { call, origin } = await start();
+        const broken = await fetch(`${origin}/api/join`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{ kaputt',
+        });
+        assert.equal(broken.status, 400);
+        assert.deepEqual(await broken.json(), { error: 'Ungültige Anfrage.' });
+
+        const huge = await call('POST', '/api/join', { body: { name: 'a'.repeat(20_000), code: '123456' } });
+        assert.equal(huge.status, 413);
+    });
+
+    it('gibt nur Dateien aus public/ frei', async () => {
+        const { call } = await start();
+        for (const url of ['/../server/app.js', '/server/app.js', '/.env', '/.git/config', '/data/meetings.json', '/css/../../server/config.js', '/.well-known/secret']) {
+            const response = await call('GET', url);
+            assert.equal(response.status, 404, url);
+        }
+        assert.equal((await call('GET', '/hintergruende/verzeichnis.json')).status, 200);
+        assert.equal((await call('GET', '/')).headers.get('content-security-policy').includes("frame-ancestors 'none'"), true);
+    });
+
+    it('beantwortet auch HEAD-Anfragen auf die Zustandsprüfung', async () => {
+        const { origin } = await start();
+        const response = await fetch(`${origin}/api/health`, { method: 'HEAD' });
+        assert.equal(response.status, 200);
+        assert.equal(await response.text(), '');
+    });
+});
+
+describe('Protokoll', () => {
+    const joinAs = (running, body, headers) => running.call('POST', '/api/join', { body, headers, keepCookie: false });
+
+    it('nennt bei abgelehnten Beitritten Grund, Zahl und Adresse, aber nie den Namen', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log });
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+
+        await joinAs(running, { code: '654321', name: 'Anna Geheim' });
+        await joinAs(running, { code: '123456', name: 'Anna Geheim' }, { 'X-Forwarded-For': '203.0.113.7' });
+        await joinAs(running, { code: '12', name: 'Anna Geheim' });
+        running.livekit.failNext = true;
+        running.livekit.rooms.delete('123456');
+        await joinAs(running, { code: '123456', name: 'Anna Geheim' });
+
+        const text = lines.map((line) => `${line.level} ${line.text}`).join('\n');
+        assert.match(text, /warn Beitritt abgelehnt: unbekannte Zahl \(/);
+        assert.match(text, /info Beitritt 123456 von /);
+        assert.match(text, /warn Beitritt abgelehnt: Name oder Meeting-Zahl fehlt/);
+        assert.match(text, /error Beitritt 123456 fehlgeschlagen/);
+        assert.equal(text.includes('Anna'), false);
+    });
+
+    it('meldet vom Absender verursachte Fehler als Warnung, nicht als Serverfehler', async () => {
+        const { log, lines } = captureLog();
+        const { call, origin } = await start({ log, config: testConfig({ trustProxy: true }) });
+        const send = (body, headers = {}, method = 'POST', url = '/api/join') =>
+            fetch(`${origin}${url}`, { method, headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.8', ...headers }, body });
+
+        assert.equal((await send('{ kaputt')).status, 400);
+        assert.equal((await send('x'.repeat(20_000))).status, 413);
+        // Ein Zeichenformat, das der Server nicht liest
+        const charset = await send('{}', { 'Content-Type': 'application/json; charset=iso-8859-1' });
+        assert.equal(charset.status, 415);
+        assert.deepEqual(await charset.json(), { error: 'Ungültige Anfrage.' });
+
+        assert.deepEqual(
+            lines.map((line) => line.level),
+            ['warn', 'warn', 'warn'],
+        );
+        assert.match(lines[0].text, /Ungültige Anfrage \(kein lesbares JSON\) von 203\.0\.113\.8/);
+        assert.match(lines[1].text, /Zu große Anfrage von 203\.0\.113\.8/);
+        assert.match(lines[2].text, /Ungültige Anfrage \(charset\.unsupported\) von 203\.0\.113\.8/);
+    });
+
+    it('lässt sich nicht mit sinnlosen Anfragen überspülen: je Adresse 30 Meldungen je Minute, danach eine Zusammenfassung', async () => {
+        const { log, lines } = captureLog();
+        const { origin, clock } = await start({ log, config: testConfig({ trustProxy: true }) });
+        const send = (address) =>
+            fetch(`${origin}/api/join`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': address },
+                body: '{ kaputt',
+            });
+
+        for (let i = 0; i < 60; i += 1) assert.equal((await send('203.0.113.8')).status, 400);
+        const single = lines.filter((line) => !line.text.includes('unterdrückt'));
+        const summary = lines.filter((line) => line.text.includes('unterdrückt'));
+        assert.equal(single.length, 30);
+        assert.equal(summary.length, 1);
+        assert.match(summary[0].text, /kein lesbares JSON\) von 203\.0\.113\.8 – weitere derartige Meldungen dieser Adresse in dieser Minute unterdrückt/);
+
+        // Eine andere Adresse hat ihr eigenes Kontingent, und nach einer Minute beginnt die Zählung von vorn
+        assert.equal((await send('203.0.113.9')).status, 400);
+        clock.now += 60_000;
+        assert.equal((await send('203.0.113.8')).status, 400);
+        assert.equal(lines.filter((line) => !line.text.includes('unterdrückt')).length, 32);
+    });
+
+    it('protokolliert unerwartete Fehler mit allen Einzelheiten', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log });
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        running.livekit.countParticipants = async () => {
+            throw new RangeError('interner Testfehler');
+        };
+
+        const response = await joinAs(running, { code: '123456', name: 'Anna' });
+        assert.equal(response.status, 503);
+        assert.equal(lines.length, 1);
+        assert.equal(lines[0].level, 'error');
+        assert.match(lines[0].text, /Beitritt 123456 fehlgeschlagen.*RangeError: interner Testfehler/);
+    });
+});
+
+describe('Admin: Begrenzungen', () => {
+    it('lehnt das 51. offene Meeting ab', async () => {
+        const running = await start();
+        for (let i = 0; i < 50; i += 1) {
+            running.store.add(meetingData(String(i + 1).padStart(6, '0'), minutesFromNow(0), minutesFromNow(30)));
+        }
+        await running.login();
+
+        const response = await running.call('POST', '/api/admin/meetings', { body: createBody(20) });
+        assert.equal(response.status, 400);
+        assert.match(response.body.error, /bereits 50 offene Meetings/);
+
+        // Beendete Meetings zählen nicht mit
+        assert.equal((await running.call('POST', '/api/admin/meetings/000001/end')).status, 200);
+        assert.equal((await running.call('POST', '/api/admin/meetings', { body: createBody(20) })).status, 201);
+    });
+
+    it('verlangt vom eigenen Server eine Zeitzone', async () => {
+        const { call } = await signedIn();
+        const response = await call('POST', '/api/admin/meetings', {
+            body: { startsAt: '2026-12-13T15:00', endsAt: '2026-12-13T16:00' },
+        });
+        assert.equal(response.status, 400);
+        assert.match(response.body.error, /Anfang und Ende/);
+    });
+});

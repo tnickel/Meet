@@ -1,0 +1,1167 @@
+import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
+import { request } from './api.js';
+import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
+import { createConnectionMonitor, readMediaStats } from './connection.js';
+import { fitStrip, fitTiles } from './tiles.js';
+import { CHAT_TOPIC, cleanChatText, createUnread, decodeChatMessage, encodeChatMessage } from './chat.js';
+import { connectErrorMessage, joinErrorMessage } from './messages.js';
+import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from './rejoin.js';
+import { deviceOptions } from './devices.js';
+import {
+    BLUR,
+    CATALOG_URL,
+    OFF,
+    OWN_IMAGE_ID,
+    createBackgroundManager,
+    isBackgroundSupported,
+    parseCatalog,
+} from './background.js';
+
+// So lange vor dem Ende wird die Restzeit hervorgehoben
+const URGENT_MS = 5 * 60_000;
+// Abstand der Messungen der Verbindungsqualität
+const CONNECTION_INTERVAL_MS = 2000;
+// Flaches Fenster quer (Handy quer): geteiltes Bild links, kleine Kamerabilder rechts.
+// Derselbe Fall wie in style.css; die Breite der kleinen Bilder in rem
+const FLAT_LANDSCAPE = '(min-width: 561px) and (max-height: 540px)';
+const PREVIEW_REM = 8;
+
+// Setzt die Icons in den Schaltflächen, die im HTML stehen
+for (const element of document.querySelectorAll('[data-icon]')) {
+    element.innerHTML = icon(element.dataset.icon);
+}
+
+// ─── Einstiegsseite ─────────────────────────────────────────────────────────
+
+const joinView = $('#join-view');
+const joinForm = $('#join-form');
+const nameInput = $('#name-input');
+const codeInput = $('#code-input');
+const joinMessage = $('#join-message');
+const joinButton = $('#join-button');
+
+// /123456 öffnet die Seite direkt mit ausgefüllter Meeting-Zahl
+const codeFromPath = location.pathname.match(/^\/(\d{6})\/?$/);
+codeInput.value = codeFromPath ? codeFromPath[1] : '';
+nameInput.value = readStoredName();
+(codeInput.value ? nameInput : codeInput).focus();
+
+codeInput.addEventListener('input', () => {
+    codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+});
+
+joinForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = nameInput.value.trim();
+    const code = codeInput.value;
+    if (code.length !== 6 || !name) {
+        return showJoinError('Bitte Namen und die 6-stellige Meeting-Zahl eingeben.');
+    }
+
+    joinButton.disabled = true;
+    showJoinError(null);
+    const response = await request('POST', '/api/join', { code, name });
+    joinButton.disabled = false;
+
+    if (!response.ok) return showJoinError(joinErrorMessage(response));
+    storeName(name);
+    const { meeting: details, token, url } = response.data;
+    await enterRoom({ name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants });
+});
+
+function showJoinError(message) {
+    joinMessage.textContent = message || '';
+    joinMessage.hidden = !message;
+}
+
+// ─── Meeting-Raum ───────────────────────────────────────────────────────────
+
+const roomView = $('#room-view');
+const roomCode = $('#room-code');
+const roomTime = $('#room-time');
+const roomPeople = $('#room-people');
+const connectionEl = $('#room-connection');
+const connectionValue = $('#room-connection-value');
+const tilesEl = $('#tiles');
+const tileStrip = $('.tile-strip');
+const bannerEl = $('#banner');
+const overlayEl = $('#overlay');
+const chatEl = $('#chat');
+const chatMessages = $('#chat-messages');
+const chatInput = $('#chat-input');
+const chatBadge = $('#chat-badge');
+// Für Vorlesegeräte: meldet Nachrichten, während der Chat geschlossen ist
+const chatHint = $('#chat-hinweis');
+const settingsDialog = $('#settings-dialog');
+const speakerField = $('#speaker-field');
+const DEVICE_FIELDS = [
+    ['audioinput', $('#mic-select')],
+    ['videoinput', $('#camera-select')],
+    ['audiooutput', $('#speaker-select')],
+];
+
+// Zustand des laufenden Meetings
+let room = null;
+let meeting = null;
+let maxParticipants = 0;
+let leaving = false;
+let clockTimer = null;
+// Nachrichten, die eingetroffen sind, während der Chat geschlossen war
+const unread = createUnread();
+// Bisherige automatische Versuche, nach einem Abriss erneut beizutreten
+let autoRejoins = 0;
+let connectionTimer = null;
+// Der Raum, dessen Verbindungsaufbau gerade läuft (siehe enterRoom und teardown)
+let connecting = null;
+// Räume, die schon getrennt wurden: abandon darf sie nur einmal anfassen
+const discarded = new WeakSet();
+// Wie lange ein nicht mehr gewollter Verbindungsaufbau höchstens auslaufen darf, bevor
+// er doch abgerissen wird
+const CANCEL_GRACE_MS = 20_000;
+// Paketzähler der letzten Messung, für den Verlust im Zeitraum dazwischen
+let lastStats = null;
+// Schlüssel (Identität bzw. Identität:screen) → Kachel
+const tiles = new Map();
+
+const local = () => room?.localParticipant;
+const isOn = (source) => {
+    const publication = local()?.getTrackPublication(source);
+    return Boolean(publication && !publication.isMuted);
+};
+
+// Verbindet sich mit dem Meeting und schaltet Kamera und Mikrofon frei. Liefert
+// false, wenn der Verbindungsaufbau scheitert; dann entscheidet onConnectError,
+// was zu sehen ist.
+async function enterRoom(session, onConnectError = handleConnectError) {
+    meeting = { code: session.code, endsAt: session.endsAt, name: session.name };
+    maxParticipants = session.maxParticipants;
+    leaving = false;
+    room = new Room({ adaptiveStream: true, dynacast: true });
+    bindRoomEvents(room);
+
+    joinView.hidden = true;
+    roomView.hidden = false;
+    document.title = `Meeting ${meeting.code}`;
+    roomCode.textContent = meeting.code;
+    updateClock();
+    showOverlay({
+        title: 'Verbindung wird hergestellt…',
+        busy: true,
+        actions: [{ label: 'Abbrechen', onClick: resetToJoin }],
+    });
+
+    const current = room;
+    connecting = current;
+    let failure = null;
+    try {
+        await current.connect(session.url, session.token);
+    } catch (error) {
+        failure = error;
+    }
+    if (connecting === current) connecting = null;
+    // Während des Verbindungsaufbaus abgebrochen oder ein anderer Raum gestartet:
+    // Dieser Raum darf nicht als stummer Teilnehmer drin bleiben und einen Platz belegen
+    if (room !== current) return abandon(current);
+    if (failure) {
+        await onConnectError(failure);
+        return false;
+    }
+
+    autoRejoins = 0;
+    hideOverlay();
+    clearInterval(clockTimer);
+    clockTimer = setInterval(updateClock, 15_000);
+    updateClock();
+    lastStats = null;
+    connection.reset();
+    clearInterval(connectionTimer);
+    sampleConnection();
+    connectionTimer = setInterval(sampleConnection, CONNECTION_INTERVAL_MS);
+
+    addTile(room.localParticipant);
+    for (const participant of room.remoteParticipants.values()) addTile(participant);
+    syncPeople();
+
+    await publishDevices();
+    fillDeviceSelects();
+    // Ein beim letzten Mal gewählter Hintergrund gilt auch hier wieder
+    hintergrund.apply();
+    return true;
+}
+
+// Löst einen Raum auf, den niemand mehr braucht. Liefert immer false. Jeder Raum wird
+// nur einmal getrennt, egal ob enterRoom oder die Notbremse in teardown ihn melden.
+function abandon(unwanted) {
+    if (discarded.has(unwanted)) return false;
+    discarded.add(unwanted);
+    unwanted.disconnect().catch(() => {});
+    try {
+        // ältere SDK-Versionen kennen dispose nicht
+        unwanted.dispose?.()?.catch(() => {});
+    } catch {
+        // schon getrennt
+    }
+    return false;
+}
+
+// Übersetzt einen fehlgeschlagenen Verbindungsaufbau für die Einstiegsseite
+async function handleConnectError(error) {
+    await resetToJoin();
+    showJoinError(connectErrorMessage(error));
+}
+
+// Bittet um Kamera und Mikrofon. Verweigert der Browser den Zugriff, bleibt das
+// Meeting trotzdem nutzbar (z. B. nur zuhören).
+async function publishDevices() {
+    const current = room;
+    if (!current) return;
+    const denied = [];
+    try {
+        await enableMicrophone(current);
+    } catch {
+        denied.push('Mikrofon');
+    }
+    // Während der Freigabe wurde der Raum verlassen: nichts mehr anzeigen
+    if (room !== current) return;
+    try {
+        await local().setCameraEnabled(true);
+    } catch {
+        denied.push('Kamera');
+    }
+    if (room !== current) return;
+    syncControls();
+
+    // Der Hinweis eines früheren Versuchs verschwindet, wenn jetzt alles ging. Ein
+    // anderer Hinweis, der inzwischen dazwischenkam (etwa „Verbindung unterbrochen"),
+    // bleibt: showBanner merkt sich, wozu er gehört
+    if (denied.length) {
+        showBanner(`Folgende Geräte konnten nicht aktiviert werden: ${denied.join(', ')}. Bitte die Freigabe im Browser prüfen.`, {
+            label: 'Erneut versuchen',
+            onClick: publishDevices,
+        }, BANNER_DEVICES);
+    } else {
+        hideBanner(BANNER_DEVICES);
+    }
+}
+
+// Schaltet das Mikrofon ein: zuerst beim Gerät anfragen, dann veröffentlichen. Der kürzere
+// Weg über setMicrophoneEnabled lässt LiveKit schon vor der Geräte-Freigabe eine Spur beim
+// Server reservieren. Wird die Freigabe verweigert, nimmt die Bibliothek die Reservierung
+// zurück, und ihre nächste Aushandlung mit dem Server scheitert: der Raum baut sich neu
+// auf (gemessen am 13.12.2026 mit LiveKit 2.26.3 und Server 1.14.0). Ein schon
+// veröffentlichtes, nur stumm geschaltetes Mikrofon wird einfach wieder eingeschaltet.
+async function enableMicrophone(current) {
+    const me = local();
+    const publication = me.getTrackPublication(Track.Source.Microphone);
+    if (publication?.track) return publication.unmute();
+    const [track] = await me.createTracks({ audio: true });
+    // Während der Anfrage wurde der Raum verlassen: das Gerät gleich wieder freigeben
+    if (room !== current) return track.stop();
+    try {
+        return await me.publishTrack(track, { source: Track.Source.Microphone });
+    } catch (error) {
+        track.stop();
+        throw error;
+    }
+}
+
+function bindRoomEvents(current) {
+    // Ereignisse eines abgebauten Raums (etwa nach dem erneuten Beitritt) ignorieren
+    const on = (event, handler) => {
+        current.on(event, (...args) => {
+            if (current === room) handler(...args);
+        });
+    };
+
+    on(RoomEvent.ParticipantConnected, (participant) => {
+        addTile(participant);
+        syncPeople();
+    });
+    on(RoomEvent.ParticipantDisconnected, (participant) => {
+        removeTiles(participant);
+        syncPeople();
+    });
+    on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        if (publication.source === Track.Source.ScreenShare) {
+            track.attach(addScreenTile(participant).video);
+        } else if (track.kind === Track.Kind.Audio) {
+            // Ton läuft über ein eigenes, unsichtbares Element in der Kachel
+            const tile = addTile(participant);
+            const audio = track.attach();
+            audio.classList.add('tile-audio');
+            audio.dataset.trackSid = track.sid;
+            tile.el.append(audio);
+            // Ein Mikrofon, das erst jetzt dazukommt (etwa nach „Erneut versuchen"): die
+            // Person ist nicht mehr stumm
+            renderTile(tile, participant);
+        } else {
+            renderTile(addTile(participant), participant);
+        }
+    });
+    on(RoomEvent.TrackUnpublished, (publication, participant) => {
+        // Etwa ein ganz zurückgezogenes Mikrofon: dann ist die Person wieder stumm
+        if (publication.source !== Track.Source.ScreenShare) renderTile(tiles.get(participant.identity), participant);
+    });
+    on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+        track.detach();
+        const tile = tiles.get(participant.identity);
+        if (publication.source === Track.Source.ScreenShare) {
+            removeTile(`${participant.identity}:screen`);
+        } else if (track.kind === Track.Kind.Audio) {
+            tile?.el.querySelector(`[data-track-sid="${track.sid}"]`)?.remove();
+        } else {
+            renderTile(tile, participant);
+        }
+    });
+    on(RoomEvent.TrackMuted, (publication, participant) => {
+        renderTile(tiles.get(participant.identity), participant);
+        if (!participant.isLocal) return;
+        // Kamera aus: die Erkennung läuft nicht weiter, die Wahl bleibt aber gespeichert
+        if (publication.source === Track.Source.Camera) hintergrund.pause();
+        syncControls();
+    });
+    on(RoomEvent.TrackUnmuted, (publication, participant) => {
+        renderTile(tiles.get(participant.identity), participant);
+        if (!participant.isLocal) return;
+        syncControls();
+        if (publication.source === Track.Source.Camera) hintergrund.apply();
+    });
+    on(RoomEvent.LocalTrackPublished, (publication, participant) => {
+        if (publication.source === Track.Source.ScreenShare) {
+            publication.track?.attach(addScreenTile(participant).video);
+        } else if (publication.source === Track.Source.Camera) {
+            hintergrund.apply();
+        }
+        renderTile(tiles.get(participant.identity), participant);
+        syncControls();
+    });
+    on(RoomEvent.LocalTrackUnpublished, (publication, participant) => {
+        if (publication.source === Track.Source.ScreenShare) {
+            removeTile(`${participant.identity}:screen`);
+        }
+        renderTile(tiles.get(participant.identity), participant);
+        // Die Freigabe kann auch woanders enden, etwa über die Leiste des Browsers
+        syncControls();
+    });
+    on(RoomEvent.ActiveSpeakersChanged, markSpeakers);
+    on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+        if (topic === CHAT_TOPIC) receiveChatMessage(payload, participant);
+    });
+    // Bereits beim Ausfall der Steuerverbindung Bescheid geben, nicht erst wenn
+    // auch Ton oder Bild abreißen
+    const showReconnectBanner = () => {
+        connection.offline();
+        showBanner('Verbindung unterbrochen. Es wird versucht, sie wiederherzustellen…', null, BANNER_CONNECTION);
+    };
+    on(RoomEvent.SignalReconnecting, showReconnectBanner);
+    on(RoomEvent.Reconnecting, showReconnectBanner);
+    on(RoomEvent.Reconnected, () => hideBanner(BANNER_CONNECTION));
+    on(RoomEvent.AudioPlaybackChanged, (playing) => {
+        if (!playing) {
+            showBanner('Der Ton ist durch den Browser blockiert.', { label: 'Ton einschalten', onClick: () => current.startAudio() }, BANNER_AUDIO);
+        }
+    });
+    on(RoomEvent.MediaDevicesChanged, fillDeviceSelects);
+    on(RoomEvent.Disconnected, (reason) => handleDisconnected(reason, current));
+}
+
+const showEndedOverlay = () =>
+    showOverlay({
+        title: 'Dieses Meeting ist beendet',
+        text: 'Der Zeitraum ist abgelaufen oder das Meeting wurde von der Verwaltung beendet.',
+        actions: [{ label: 'Zur Startseite', primary: true, onClick: resetToJoin }],
+    });
+
+const showDisconnectedOverlay = () =>
+    showOverlay({
+        title: 'Verbindung getrennt',
+        text: 'Die Verbindung zum Meeting wurde unterbrochen.',
+        actions: [
+            { label: 'Erneut beitreten', primary: true, onClick: rejoin },
+            { label: 'Zur Startseite', onClick: resetToJoin },
+        ],
+    });
+
+async function handleDisconnected(reason, current) {
+    if (leaving) return;
+    clearInterval(clockTimer);
+    connection.offline();
+    // Ein Hinweis zu Geräten gehört zur abgerissenen Verbindung: nach dem Wiedereintritt
+    // werden die Geräte erneut eingeschaltet, und der Hinweis kommt dann zurück, wenn
+    // es noch immer nicht geht
+    hideBanner(BANNER_DEVICES);
+
+    // Ein kurzer Abriss innerhalb der Meeting-Zeit (WLAN-Wechsel, Neustart des
+    // Meeting-Servers) soll nicht gleich eine Schaltfläche erfordern: einmal
+    // automatisch erneut beitreten, erst danach nachfragen. Die Entscheidung steht
+    // in rejoin.js.
+    const plan = planAfterDisconnect({
+        reason,
+        roomDeleted: DisconnectReason.ROOM_DELETED,
+        endsAt: meeting.endsAt,
+        now: Date.now(),
+        attempts: autoRejoins,
+    });
+    if (plan === 'ended') return showEndedOverlay();
+    if (plan === 'ask') return showDisconnectedOverlay();
+    autoRejoins += 1;
+    showOverlay({
+        title: 'Verbindung wird wiederhergestellt…',
+        busy: true,
+        actions: [{ label: 'Abbrechen', onClick: resetToJoin }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, AUTO_REJOIN_DELAY_MS));
+    // In der Zwischenzeit zur Startseite zurückgekehrt oder ein anderes Meeting
+    // betreten? Dann gehört die Verbindung nicht mehr zu diesem Raum.
+    if (room === current && !roomView.hidden) await rejoin();
+}
+
+// ─── Trennen und erneuter Beitritt ──────────────────────────────────────────
+
+// Baut den Raum ab, ohne die Ansicht zu wechseln
+async function teardown() {
+    clearInterval(clockTimer);
+    clearInterval(connectionTimer);
+    lastStats = null;
+    leaving = true;
+    const current = room;
+    room = null;
+    if (current === connecting) {
+        // Der Verbindungsaufbau läuft noch. Würde er hier abgerissen, finge der
+        // Meeting-Server den Abriss womöglich mitten im Anlegen der Person und behielte
+        // sie als stummen Teilnehmer im Raum (am 13.12.2026 in zwei von sechs Läufen des
+        // Browser-Tests). Er darf auslaufen, enterRoom trennt danach ordentlich. Hängt
+        // er doch, greift die Notbremse.
+        setTimeout(() => abandon(current), CANCEL_GRACE_MS);
+    } else if (current) {
+        try {
+            await current.disconnect();
+        } catch {
+            // schon getrennt
+        }
+        try {
+            current.dispose();
+        } catch {
+            // ältere SDK-Versionen kennen dispose nicht
+        }
+    }
+    for (const tile of tiles.values()) tile.slot.remove();
+    tiles.clear();
+    chatMessages.replaceChildren();
+    unread.reset();
+    updateChatBadge();
+    hideBanner();
+    hideOverlay();
+    if (settingsDialog.open) settingsDialog.close();
+    if (hintergrundDialog.open) hintergrundDialog.close();
+    // Die Kamera des Raums gibt es nicht mehr, ihre Erkennung damit auch nicht
+    hintergrund.reset();
+}
+
+async function resetToJoin() {
+    await teardown();
+    showRoom(false);
+    (codeInput.value ? nameInput : codeInput).focus();
+}
+
+// Der gerade laufende erneute Beitritt. Ein zweiter Klick (etwa doppelt auf
+// „Erneut beitreten") wartet darauf, statt einen zweiten Raum zu öffnen: der erste
+// bliebe sonst als stummer Teilnehmer drin.
+let rejoining = null;
+
+function rejoin() {
+    rejoining ??= rejoinNow().finally(() => {
+        rejoining = null;
+    });
+    return rejoining;
+}
+
+// Holt ein neues Token und betritt das Meeting erneut. Liefert false, wenn das
+// nicht klappt; der Raum bleibt dann mit Hinweis stehen.
+async function rejoinNow() {
+    await teardown();
+    const response = await request('POST', '/api/join', { code: meeting.code, name: meeting.name });
+
+    // Ist das Meeting vorbei oder voll, ist erneutes Beitreten zwecklos: zurück
+    // zur Einstiegsseite mit Erklärung
+    const final = [403, 404, 409, 410].includes(response.status);
+    if (!response.ok && final) {
+        showRoom(false);
+        showJoinError(joinErrorMessage(response));
+        return false;
+    }
+
+    const connected = response.ok && (await enterRoom(sessionFrom(response), showDisconnectedOverlay));
+    if (!connected) showDisconnectedOverlay();
+    return connected;
+}
+
+function sessionFrom(response) {
+    const { meeting: details, token, url } = response.data;
+    return { name: meeting.name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants };
+}
+
+function showRoom(visible) {
+    leaving = false;
+    roomView.hidden = !visible;
+    joinView.hidden = visible;
+    if (!visible) document.title = 'Meeting beitreten';
+}
+
+$('#leave').addEventListener('click', resetToJoin);
+
+// ─── Kacheln ────────────────────────────────────────────────────────────────
+
+function addTile(participant) {
+    const existing = tiles.get(participant.identity);
+    if (existing) return existing;
+
+    // Die Zelle (slot) bekommt ihren Platz im Raster und misst ihn, die Kachel darin
+    // füllt ihn im Seitenverhältnis 16:9 (siehe style.css, .tile-slot)
+    const slot = document.createElement('div');
+    slot.className = 'tile-slot';
+    slot.innerHTML = `
+        <div class="tile">
+            <video class="tile-video" autoplay playsinline muted></video>
+            <div class="tile-avatar" aria-hidden="true"></div>
+            <div class="tile-label"><span class="tile-name"></span><span class="tile-mic"></span></div>
+        </div>`;
+    const el = slot.firstElementChild;
+    const tile = {
+        slot,
+        el,
+        identity: participant.identity,
+        screen: false,
+        video: el.querySelector('.tile-video'),
+        avatar: el.querySelector('.tile-avatar'),
+        name: el.querySelector('.tile-name'),
+        mic: el.querySelector('.tile-mic'),
+    };
+    // Das eigene Bild spiegeln, wie man es von Spiegeln kennt
+    el.classList.toggle('local', participant.isLocal);
+    tiles.set(participant.identity, tile);
+    tileStrip.append(slot);
+    renderTile(tile, participant);
+    layoutTiles();
+    return tile;
+}
+
+function addScreenTile(participant) {
+    const key = `${participant.identity}:screen`;
+    const existing = tiles.get(key);
+    if (existing) return existing;
+
+    const slot = document.createElement('div');
+    slot.className = 'tile-slot tile-slot-screen';
+    slot.innerHTML = `
+        <div class="tile tile-screen">
+            <video class="tile-video" autoplay playsinline muted></video>
+            <div class="tile-label"><span class="tile-name"></span></div>
+        </div>`;
+    const el = slot.firstElementChild;
+    const tile = {
+        slot,
+        el,
+        identity: participant.identity,
+        screen: true,
+        video: el.querySelector('.tile-video'),
+        name: el.querySelector('.tile-name'),
+    };
+    tile.name.textContent = `${participant.name || 'Gast'} · Bildschirm`;
+    // Die Kachel folgt dem Seitenverhältnis des geteilten Bilds, damit sie es ohne
+    // Ränder umschließt (siehe style.css, --bildbreite und --bildhoehe)
+    tile.video.addEventListener('resize', () => {
+        if (tile.video.videoWidth && tile.video.videoHeight) {
+            slot.style.setProperty('--bildbreite', String(tile.video.videoWidth));
+            slot.style.setProperty('--bildhoehe', String(tile.video.videoHeight));
+        }
+    });
+    tiles.set(key, tile);
+    // Die geteilte Ansicht steht oben, alle Kamera darunter
+    tilesEl.prepend(slot);
+    layoutTiles();
+    return tile;
+}
+
+// Gleicht eine Kachel mit dem Zustand des Teilnehmers ab: Bild an, wenn die Kamera
+// an ist, sonst Anfangsbuchstabe; Mikrofon-Symbol nach Stummschaltung.
+function renderTile(tile, participant) {
+    if (!tile || !participant) return;
+    const publication = participant.getTrackPublication(Track.Source.Camera);
+    const track = publication?.track;
+    const showVideo = Boolean(track && !publication.isMuted);
+    if (showVideo) {
+        if (tile.video.srcObject !== track.mediaStream) track.attach(tile.video);
+    } else if (tile.video.srcObject) {
+        tile.video.srcObject = null;
+    }
+    tile.el.classList.toggle('no-video', !showVideo);
+
+    const name = participant.name || 'Gast';
+    tile.name.textContent = name;
+    tile.avatar.textContent = [...name][0].toUpperCase();
+    const microphone = participant.getTrackPublication(Track.Source.Microphone);
+    tile.el.classList.toggle('muted', !microphone || microphone.isMuted);
+    tile.mic.innerHTML = icon('micOff');
+}
+
+function removeTile(key) {
+    const tile = tiles.get(key);
+    if (!tile) return;
+    tile.slot.remove();
+    tiles.delete(key);
+    layoutTiles();
+}
+
+function removeTiles(participant) {
+    for (const key of [...tiles.keys()]) {
+        if (tiles.get(key).identity === participant.identity) removeTile(key);
+    }
+}
+
+function layoutTiles() {
+    const all = [...tiles.values()];
+    const hasScreen = all.some((tile) => tile.screen);
+    tilesEl.classList.toggle('has-screen', hasScreen);
+    const count = all.filter((tile) => !tile.screen).length;
+    tilesEl.dataset.count = String(count);
+    if (!count) return;
+
+    const gap = Number.parseFloat(getComputedStyle(tileStrip).rowGap) || 0;
+
+    // Flach quer (Handy quer) mit geteiltem Bild: Bild links, die Kamerabilder rechts
+    // daneben. Größe und Spaltenzahl rechnet fitStrip (derselbe Fensterfall wie in
+    // style.css, der Block für flache Fenster; dort gelten die beiden Maße)
+    if (hasScreen) {
+        if (!window.matchMedia(FLAT_LANDSCAPE).matches) return;
+        const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        const cap = PREVIEW_REM * rem;
+        const fit = fitStrip({ count, maxWidth: 2 * cap + gap, maxHeight: tileStrip.clientHeight, gap, cap });
+        tileStrip.style.setProperty('--vorschau-spalten', String(fit.columns));
+        tileStrip.style.setProperty('--vorschau-breite', `${fit.tileWidth}px`);
+        return;
+    }
+
+    // Ohne geteiltes Bild wird die Kachelbreite aus der Fläche gerechnet. Mit geteiltem
+    // Bild haben die kleinen Kamerabilder feste Maße (siehe style.css)
+    const { tileWidth } = fitTiles({ count, width: tileStrip.clientWidth, height: tileStrip.clientHeight, gap });
+    tileStrip.style.setProperty('--kachel-breite', `${tileWidth}px`);
+}
+
+// Ändert sich die Fläche (Fenster, Drehung des Handys, Chat), rechnet die Wand neu
+// Nach einer Änderung der Fenstergröße rechnet der Browser das Layout in mehreren
+// Schritten neu (etwa beim Wechsel zwischen Handy- und Fensterdarstellung; am Handy
+// auch, wenn die Adresszeile ein- oder ausgeblendet wird). Die erste Messung sieht
+// mitunter noch einen Zwischenstand, und die Kacheln blieben zu groß (am 13.12.2026
+// einmal im Browser-Test: 807 px breite Kacheln in einem 360 px breiten Fenster).
+// Darum wird nach jeder Änderung noch dreimal nachgerechnet.
+let settleTimers = [];
+function layoutTilesSettled() {
+    layoutTiles();
+    for (const timer of settleTimers) clearTimeout(timer);
+    settleTimers = [120, 400, 1000].map((delay) => setTimeout(layoutTiles, delay));
+}
+
+if ('ResizeObserver' in window) new ResizeObserver(layoutTilesSettled).observe(tileStrip);
+window.addEventListener('resize', layoutTilesSettled);
+
+function markSpeakers(speakers) {
+    const active = new Set(speakers.map((participant) => participant.identity));
+    for (const tile of tiles.values()) {
+        tile.el.classList.toggle('speaking', !tile.screen && active.has(tile.identity));
+    }
+}
+
+function syncPeople() {
+    const count = 1 + (room?.remoteParticipants.size || 0);
+    roomPeople.innerHTML = `${icon('users')}<span>${count} / ${maxParticipants}</span>`;
+}
+
+// ─── Schaltflächen ──────────────────────────────────────────────────────────
+
+const controls = {
+    mic: $('#toggle-mic'),
+    camera: $('#toggle-camera'),
+    screen: $('#toggle-screen'),
+};
+const CONTROL_LABELS = {
+    [Track.Source.Microphone]: ['Mikrofon', 'Mikrofon aus'],
+    [Track.Source.Camera]: ['Kamera', 'Kamera aus'],
+    [Track.Source.ScreenShare]: ['Teilen beenden', 'Bildschirm teilen'],
+};
+const CONTROL_ICONS = {
+    [Track.Source.Microphone]: ['mic', 'micOff'],
+    [Track.Source.Camera]: ['camera', 'cameraOff'],
+    [Track.Source.ScreenShare]: ['screen', 'screen'],
+};
+const CONTROL_METHODS = {
+    [Track.Source.Microphone]: 'setMicrophoneEnabled',
+    [Track.Source.Camera]: 'setCameraEnabled',
+    [Track.Source.ScreenShare]: 'setScreenShareEnabled',
+};
+const CONTROL_ENTRIES = [
+    [controls.mic, Track.Source.Microphone],
+    [controls.camera, Track.Source.Camera],
+    [controls.screen, Track.Source.ScreenShare],
+];
+
+function syncControls() {
+    for (const [button, source] of CONTROL_ENTRIES) {
+        const on = isOn(source);
+        const [onLabel, offLabel] = CONTROL_LABELS[source];
+        const [onIcon, offIcon] = CONTROL_ICONS[source];
+        const isScreen = source === Track.Source.ScreenShare;
+        button.setAttribute('aria-pressed', String(on));
+        // Rot nur bei ausgeschaltetem Mikrofon und Kamera: ein nicht geteilter
+        // Bildschirm ist kein Alarmzustand, ein geteilter dafür hervorgehoben
+        button.classList.toggle('off', !on && !isScreen);
+        button.classList.toggle('active', on && isScreen);
+        button.querySelector('.control-icon').innerHTML = icon(on ? onIcon : offIcon);
+        button.querySelector('.control-label').textContent = on ? onLabel : offLabel;
+        // Der Hinweis beim Daraufzeigen nennt dasselbe wie die Aufschrift, die in
+        // schmalen Fenstern fehlt
+        button.title = on ? onLabel : offLabel;
+    }
+}
+syncControls();
+
+// Bildschirm teilen, mit Ton, soweit der Browser ihn mitliefert: Etwa ein Video oder ein
+// Anruf im geteilten Fenster ist dann für die anderen zu hören. Ob der Ton mitgeht,
+// fragt der Browser in seiner Auswahl ab („Auch Systemaudio teilen", „Tab-Audio teilen").
+async function setScreenSharing(on) {
+    try {
+        await local().setScreenShareEnabled(on, on ? { audio: true } : undefined);
+    } catch (error) {
+        // Abbrechen in der Auswahl des Browsers ist keine Störung und braucht keinen zweiten Versuch
+        if (!on || error?.name === 'NotAllowedError') throw error;
+        console.warn('Bildschirm teilen mit Ton schlug fehl, ohne Ton erneut:', error?.name, error?.message);
+        // Dieser Browser kommt mit der Ton-Angabe nicht zurecht: ohne Ton noch einmal
+        await local().setScreenShareEnabled(true);
+    }
+}
+
+for (const [button, source] of CONTROL_ENTRIES) {
+    button.addEventListener('click', async () => {
+        if (!room) return;
+        try {
+            // Das Mikrofon wird über den eigenen Weg eingeschaltet (siehe enableMicrophone)
+            if (source === Track.Source.Microphone && !isOn(source)) await enableMicrophone(room);
+            else if (source === Track.Source.ScreenShare) await setScreenSharing(!isOn(source));
+            else await local()[CONTROL_METHODS[source]](!isOn(source));
+        } catch (error) {
+            // Abgebrochene Bildschirmauswahl ist keine Störung
+            if (source !== Track.Source.ScreenShare) {
+                showBanner('Der Zugriff wurde verweigert. Bitte Kamera und Mikrofon im Browser freigeben.', {
+                    label: 'Erneut versuchen',
+                    onClick: publishDevices,
+                }, BANNER_DEVICES);
+            }
+        }
+        syncControls();
+    });
+}
+
+// Was der Browser nicht kann, wird nicht angeboten: ältere Handy-Browser etwa
+// kennen keine Bildschirmfreigabe
+if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') controls.screen.hidden = true;
+
+// ─── Chat ───────────────────────────────────────────────────────────────────
+
+$('#toggle-chat').addEventListener('click', () => setChatOpen(chatEl.hidden));
+$('#chat-close').addEventListener('click', () => setChatOpen(false));
+
+chatEl.querySelector('#chat-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const text = cleanChatText(chatInput.value);
+    if (!text || !room) return;
+    chatInput.value = '';
+    try {
+        await local().publishData(encodeChatMessage(text), { reliable: true, topic: CHAT_TOPIC });
+        appendChatMessage(meeting.name, text, true);
+    } catch {
+        // Der Text ist nicht verloren: er steht wieder im Feld
+        if (chatInput.value === '') chatInput.value = text;
+        showBanner('Die Nachricht konnte nicht gesendet werden.');
+    }
+});
+
+function receiveChatMessage(payload, participant) {
+    const message = decodeChatMessage(payload);
+    if (!message) return;
+
+    const sender = participant?.name || 'Gast';
+    appendChatMessage(sender, message.text, false);
+    if (chatEl.hidden) {
+        unread.add();
+        updateChatBadge();
+        // Für Vorlesegeräte: die Zahl allein im Zähler wird nicht vorgelesen
+        chatHint.textContent = `Neue Nachricht von ${sender}: ${message.text}`;
+    }
+}
+
+function setChatOpen(open) {
+    chatEl.hidden = !open;
+    $('#toggle-chat').setAttribute('aria-pressed', String(open));
+    if (open) {
+        unread.reset();
+        updateChatBadge();
+        chatInput.focus();
+    }
+}
+
+function updateChatBadge() {
+    chatBadge.textContent = String(unread.count);
+    chatBadge.hidden = unread.count === 0;
+}
+
+function appendChatMessage(name, text, own) {
+    const item = document.createElement('li');
+    item.className = `chat-message${own ? ' own' : ''}`;
+    const sender = document.createElement('span');
+    sender.className = 'chat-sender';
+    sender.textContent = name;
+    const body = document.createElement('p');
+    body.textContent = text;
+    item.append(sender, body);
+    chatMessages.append(item);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+// ─── Hintergrund ────────────────────────────────────────────────────────────
+
+const hintergrundButton = $('#toggle-hintergrund');
+const hintergrundDialog = $('#hintergrund-dialog');
+const hintergrundGrid = $('#hintergrund-grid');
+const hintergrundStatus = $('#hintergrund-status');
+const hintergrundMessage = $('#hintergrund-message');
+const hintergrundFile = $('#hintergrund-datei');
+// Größtes eigenes Bild, das angenommen wird
+const OWN_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+
+// Der Browser-Speicher ist bei manchen Privatsphäre-Einstellungen gesperrt
+const safeStorage = () => {
+    try {
+        return window.localStorage;
+    } catch {
+        return null;
+    }
+};
+
+const hintergrund = createBackgroundManager({
+    getCameraTrack: () => {
+        const publication = local()?.getTrackPublication(Track.Source.Camera);
+        // Bei ausgeschalteter Kamera läuft die Erkennung nicht
+        const track = publication && !publication.isMuted ? publication.track : undefined;
+        // Eine Spur, die gerade endet (etwa weil die Kamera neu gestartet wird), taugt nicht
+        return track?.mediaStreamTrack?.readyState === 'live' ? track : undefined;
+    },
+    loadCatalog: async () => {
+        const response = await fetch(CATALOG_URL);
+        if (!response.ok) throw new Error(`Verzeichnis nicht ladbar (${response.status})`);
+        return parseCatalog(await response.json());
+    },
+    storage: safeStorage(),
+    notify: {
+        busy: (busy) => {
+            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : 'Erkennung wird geladen, einmalig etwa 10 MB…') : null);
+            if (busy) showHintergrundError(null);
+        },
+        error: (text) => (hintergrundDialog.open ? showHintergrundError(text) : showBanner(text)),
+        failure: (error) => console.error('Hintergrund:', error),
+    },
+});
+
+// Nur zeigen, was dieser Browser auch ausführen kann
+if (isBackgroundSupported()) hintergrundButton.hidden = false;
+syncHintergrund();
+
+hintergrundButton.addEventListener('click', openHintergrund);
+$('#hintergrund-close').addEventListener('click', () => hintergrundDialog.close());
+
+async function openHintergrund() {
+    hintergrundDialog.showModal();
+    renderHintergrundGrid();
+    try {
+        const entries = await hintergrund.loadCatalog();
+        if (!entries.length) showHintergrundError('Die Hintergrundbilder konnten nicht geladen werden.');
+    } catch {
+        showHintergrundError('Die Hintergrundbilder konnten nicht geladen werden.');
+    }
+    // Erst nach dem Laden: erst jetzt kennen die Einträge ihr Vorschaubild
+    if (hintergrundDialog.open) renderHintergrundGrid();
+}
+
+// Gleicht die Schaltfläche mit der Wahl ab: hervorgehoben, solange ein Hintergrund aktiv ist
+function syncHintergrund() {
+    const on = hintergrund.choice.typ !== 'aus';
+    hintergrundButton.classList.toggle('active', on);
+    hintergrundButton.setAttribute('aria-pressed', String(on));
+}
+
+function showHintergrundStatus(text) {
+    hintergrundStatus.textContent = text || '';
+    hintergrundStatus.hidden = !text;
+}
+
+function showHintergrundError(text) {
+    hintergrundMessage.textContent = text || '';
+    hintergrundMessage.hidden = !text;
+}
+
+// Eine Kachel der Auswahl. Vorschau ist ein Symbol oder die Adresse eines Bildes.
+function hintergrundTile(value, name, preview, onClick = () => chooseHintergrund(value)) {
+    const choice = hintergrund.choice;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'hintergrund-wahl';
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', String(value.typ === choice.typ && value.id === choice.id));
+
+    const frame = document.createElement('span');
+    frame.className = 'hintergrund-vorschau';
+    if (preview.image) {
+        const image = document.createElement('img');
+        image.src = preview.image;
+        image.alt = '';
+        frame.append(image);
+        frame.classList.toggle('weichzeichner', Boolean(preview.blur));
+    } else {
+        frame.innerHTML = icon(preview.icon);
+    }
+
+    const label = document.createElement('span');
+    label.className = 'hintergrund-name';
+    label.textContent = name;
+    button.append(frame, label);
+    button.addEventListener('click', onClick);
+    return button;
+}
+
+// Baut die Auswahl auf: ohne, Weichzeichner, die angebotenen Bilder, eigenes Bild
+function renderHintergrundGrid() {
+    const offered = hintergrund.catalog ?? [];
+    const first = offered[0]?.thumb;
+    // Der Weichzeichner zeigt sein Wirken anhand des ersten angebotenen Bildes
+    const blurPreview = first ? { image: first, blur: true } : { icon: 'hintergrund' };
+
+    // Eigenes Bild: ohne Bild, oder wenn es schon gewählt ist, kommt die Dateiauswahl
+    const own = { typ: 'bild', id: OWN_IMAGE_ID };
+    const ownChosen = hintergrund.choice.typ === 'bild' && hintergrund.choice.id === OWN_IMAGE_ID;
+    const pick = !hintergrund.ownImage || ownChosen;
+    const ownTile = hintergrundTile(own, 'Eigenes Bild', hintergrund.ownImage ? { image: hintergrund.ownImage } : { icon: 'plus' }, pick ? () => hintergrundFile.click() : undefined);
+    if (pick) {
+        ownTile.title = hintergrund.ownImage ? 'Anderes Bild auswählen' : 'Bild vom eigenen Gerät auswählen';
+        ownTile.setAttribute('aria-checked', String(ownChosen));
+    }
+
+    hintergrundGrid.replaceChildren(
+        hintergrundTile(OFF, 'Ohne', { icon: 'hintergrundAus' }),
+        hintergrundTile(BLUR, 'Weichzeichner', blurPreview),
+        ...offered.map((entry) => hintergrundTile({ typ: 'bild', id: entry.id }, entry.name, { image: entry.thumb })),
+        ownTile,
+    );
+}
+
+async function chooseHintergrund(value) {
+    // select() merkt sich die Wahl sofort, das Einrichten dauert dagegen einen Moment
+    const applied = hintergrund.select(value);
+    renderHintergrundGrid();
+    syncHintergrund();
+    const ok = await applied;
+    // Nach einem Fehlschlag steht die Wahl wieder auf „aus": Auswahl und Schaltfläche folgen
+    renderHintergrundGrid();
+    syncHintergrund();
+    return ok;
+}
+
+hintergrundFile.addEventListener('change', async () => {
+    const file = hintergrundFile.files?.[0];
+    hintergrundFile.value = '';
+    if (!file) return;
+    showHintergrundError(null);
+    if (file.size > OWN_IMAGE_MAX_BYTES) return showHintergrundError('Das Bild ist zu groß (höchstens 25 MB).');
+    try {
+        await hintergrund.setOwnImage(file);
+    } catch (error) {
+        return showHintergrundError(error.message || 'Das Bild konnte nicht gelesen werden.');
+    }
+    await chooseHintergrund({ typ: 'bild', id: OWN_IMAGE_ID });
+});
+
+// ─── Geräte, Hinweise, Restzeit ─────────────────────────────────────────────
+
+$('#toggle-settings').addEventListener('click', async () => {
+    if (settingsDialog.open) return;
+    await fillDeviceSelects();
+    // Ein zweiter Klick, während die Geräteliste lädt, würde das Fenster doppelt öffnen
+    if (settingsDialog.open || !room) return;
+    settingsDialog.showModal();
+});
+$('#settings-close').addEventListener('click', () => settingsDialog.close());
+
+// Füllt die Auswahllisten mit Mikrofon, Kamera und Lautsprecher. Namen zeigen die
+// Browser erst, nachdem der Zugriff erlaubt wurde. Findet der Browser kein Gerät (je
+// nach Handy üblich bei Lautsprechern), steht „Automatisch" da (devices.js).
+async function fillDeviceSelects() {
+    const current = room;
+    if (!current) return;
+    const canChooseSpeaker = 'setSinkId' in HTMLMediaElement.prototype;
+    speakerField.hidden = !canChooseSpeaker;
+
+    for (const [kind, select] of DEVICE_FIELDS) {
+        if (kind === 'audiooutput' && !canChooseSpeaker) continue;
+        const devices = await Room.getLocalDevices(kind, false).catch(() => []);
+        if (room !== current) return;
+        const { options, selected } = deviceOptions(devices, room.getActiveDevice(kind));
+        select.replaceChildren(...options.map((option) => new Option(option.label, option.value)));
+        select.value = selected;
+    }
+}
+
+for (const [kind, select] of DEVICE_FIELDS) {
+    select.addEventListener('change', async () => {
+        try {
+            await room?.switchActiveDevice(kind, select.value);
+        } catch {
+            // Gerät lässt sich nicht wechseln
+        }
+    });
+}
+
+// Wozu ein Hinweis-Balken gehört: hideBanner mit Angabe nimmt nur den Balken dieser
+// Sache weg, nicht einen, der inzwischen etwas anderes meldet
+const BANNER_DEVICES = 'geraete';
+const BANNER_CONNECTION = 'verbindung';
+const BANNER_AUDIO = 'ton';
+
+function showBanner(text, action = null, kind = '') {
+    bannerEl.replaceChildren();
+    bannerEl.dataset.kind = kind;
+    const label = document.createElement('span');
+    label.textContent = text;
+    bannerEl.append(label);
+    if (action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary btn-small';
+        button.textContent = action.label;
+        button.addEventListener('click', action.onClick);
+        bannerEl.append(button);
+    }
+    bannerEl.hidden = false;
+}
+
+// Ohne Angabe verschwindet jeder Balken, mit Angabe nur der dieser Sache
+function hideBanner(kind = '') {
+    if (kind && bannerEl.dataset.kind !== kind) return;
+    bannerEl.hidden = true;
+    bannerEl.replaceChildren();
+}
+
+function showOverlay({ title, text = '', busy = false, actions = [] }) {
+    $('#overlay-title').textContent = title;
+    $('#overlay-text').textContent = text;
+    $('#overlay-spinner').hidden = !busy;
+    const container = $('#overlay-actions');
+    container.replaceChildren();
+    for (const action of actions) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `btn ${action.primary ? 'btn-primary' : 'btn-secondary'}`;
+        button.textContent = action.label;
+        button.addEventListener('click', action.onClick);
+        container.append(button);
+    }
+    overlayEl.hidden = false;
+    // Der Fokus liegt sonst weiter auf einem Bedienelement hinter dem Hinweis. Die
+    // Überschrift ist ein neutraler Platz: Tab führt weiter zu den Schaltflächen
+    $('#overlay-title').focus();
+}
+
+function hideOverlay() {
+    overlayEl.hidden = true;
+    $('#overlay-actions').replaceChildren();
+}
+
+function updateClock() {
+    if (!meeting) return;
+    const remaining = Date.parse(meeting.endsAt) - Date.now();
+    // Drei Teile, weil am Handy nur „bis HH:MM" davon Platz hat (style.css blendet die
+    // beiden anderen aus)
+    $('.time-clock', roomTime).textContent = `${formatClock(meeting.endsAt)} Uhr · `;
+    $('.time-left', roomTime).textContent = `noch ${formatRemaining(Math.max(remaining, 0))}`;
+    $('.time-until', roomTime).textContent = `bis ${formatClock(meeting.endsAt)}`;
+    roomTime.classList.toggle('urgent', remaining <= URGENT_MS);
+    roomTime.title = `Das Meeting endet am ${formatDateTime(meeting.endsAt)}`;
+    // Der Server trennt das Meeting zum Zeitpunkt; bis dahin schon mal Bescheid geben
+    if (remaining <= 0 && overlayEl.hidden) showOverlay({ title: 'Das Meeting wird beendet…', busy: true });
+}
+
+// ─── Verbindungsqualität ────────────────────────────────────────────────────
+// Antwortzeit in Millisekunden und Farbe in der Kopfzeile. Gemessen wird die Leitung
+// für Ton und Bild; die Bewertung steht in connection.js.
+
+const connection = createConnectionMonitor({ onChange: renderConnection });
+renderConnection(connection.current);
+
+function renderConnection(view) {
+    connectionEl.dataset.state = view.state;
+    connectionEl.dataset.level = view.level;
+    connectionEl.dataset.rtt = view.rttMs ?? '';
+    connectionEl.dataset.loss = view.lossPercent ?? '';
+    connectionEl.dataset.source = view.source ?? '';
+    connectionValue.textContent = view.rttMs === null ? '–' : `${view.rttMs} ms`;
+    connectionEl.title = view.text;
+    connectionEl.setAttribute('aria-label', view.text);
+}
+
+async function sampleConnection() {
+    const current = room;
+    // Getrennt oder beim Wiederverbinden: rot, ohne Zahl
+    if (!current || current.state !== 'connected') return connection.offline();
+
+    const report = await connectionStats().catch(() => null);
+    if (room !== current) return;
+    if (report) {
+        // Der Statistikbericht einer eigenen Spur beschreibt die Leitung zum Server
+        const stats = readMediaStats(report, lastStats);
+        if (!stats) return;
+        lastStats = stats;
+        return connection.sample({ ...stats, quality: local()?.connectionQuality, source: 'medien' });
+    }
+
+    // Weder eigene noch fremde Spuren (etwa allein im Raum mit ausgeschalteter Kamera):
+    // die Antwortzeit der eigenen Webseite als Näherung
+    const rttMs = await pingHealth();
+    if (room !== current) return;
+    connection.sample({ rttMs, source: 'webseite' });
+}
+
+// Der Statistikbericht des Browsers für die Verbindung: von einer eigenen Spur, die
+// gerade sendet, sonst vom Empfang einer fremden
+async function connectionStats() {
+    const sending = [...(local()?.trackPublications.values() ?? [])].filter(
+        (publication) => !publication.isMuted && publication.track?.mediaStreamTrack?.readyState === 'live',
+    );
+    const receiving = [...room.remoteParticipants.values()].flatMap((participant) => [...participant.trackPublications.values()]);
+    for (const publication of [...sending, ...receiving]) {
+        const report = await publication.track?.getRTCStatsReport?.().catch(() => null);
+        if (report?.size) return report;
+    }
+    return null;
+}
+
+// Antwortzeit der eigenen Webseite in Millisekunden; null, wenn sie nicht antwortet
+async function pingHealth() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const started = performance.now();
+    try {
+        const response = await fetch('/api/health', { cache: 'no-store', signal: controller.signal });
+        return response.ok ? performance.now() - started : null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}

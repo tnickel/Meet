@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Verwaltung · Meet</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/admin.bundle.js" defer></script>
+</head>
+<body>
+    <main class="screen center" id="login-view">
+        <form class="card" id="login-form">
+            <p class="eyebrow">Meet · Verwaltung</p>
+            <h1>Anmelden</h1>
+            <p class="lead">Nur hier lassen sich Meetings anlegen und beenden.</p>
+
+            <label class="field">
+                <span class="field-label">Benutzername</span>
+                <input class="input" id="login-user" autocomplete="username" required>
+            </label>
+
+            <label class="field">
+                <span class="field-label">Passwort</span>
+                <input class="input" id="login-pass" type="password" autocomplete="current-password" required>
+            </label>
+
+            <p class="message" id="login-message" role="alert" hidden></p>
+            <button class="btn btn-primary btn-block" type="submit" id="login-button">Anmelden</button>
+        </form>
+        <a class="quiet-link" href="/">Zur Einstiegsseite</a>
+    </main>
+
+    <main class="admin" id="dashboard" hidden>
+        <header class="admin-header">
+            <div>
+                <p class="eyebrow">Meet · Verwaltung</p>
+                <h1>Meetings</h1>
+            </div>
+            <button class="btn btn-secondary" type="button" id="logout-button">
+                <span data-icon="logout"></span><span>Abmelden</span>
+            </button>
+        </header>
+
+        <div class="admin-grid">
+            <section class="card">
+                <h2>Neues Meeting</h2>
+                <p class="lead">Die Meeting-Zahl gilt nur im gewählten Zeitraum.</p>
+                <form id="create-form">
+                    <label class="field">
+                        <span class="field-label">Titel <span class="muted">(optional, nur hier sichtbar)</span></span>
+                        <input class="input" id="meeting-title" maxlength="80" placeholder="z. B. Kundentermin">
+                    </label>
+                    <div class="field-list">
+                        <label class="field">
+                            <span class="field-label">Von</span>
+                            <input class="input" id="meeting-start" type="datetime-local" required>
+                        </label>
+                        <label class="field">
+                            <span class="field-label">Bis</span>
+                            <input class="input" id="meeting-end" type="datetime-local" required>
+                        </label>
+                    </div>
+                    <p class="message" id="create-message" role="alert" hidden></p>
+                    <button class="btn btn-primary" type="submit" id="create-button">Meeting anlegen</button>
+                </form>
+
+                <div class="result" id="create-result" hidden>
+                    <p class="eyebrow">Meeting angelegt · <span id="result-time"></span></p>
+                    <p class="result-code" id="result-code"></p>
+                    <p class="result-link" id="result-link"></p>
+                    <button class="btn btn-secondary" type="button" id="copy-button">
+                        <span data-icon="copy"></span><span>Link kopieren</span>
+                    </button>
+                </div>
+            </section>
+
+            <!-- admin-list: die Karte der Liste misst ihre Breite; passt die Tabelle nicht
+                 hinein, zeigt style.css jedes Meeting als Block -->
+            <section class="card admin-list">
+                <h2>Alle Meetings</h2>
+                <p class="message" id="list-message" role="alert" hidden></p>
+                <div class="table-wrap">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Meeting</th>
+                                <th>Zeitraum</th>
+                                <th>Status</th>
+                                <th>Teilnehmer</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="meeting-rows"></tbody>
+                    </table>
+                </div>
+                <p class="empty" id="meetings-empty">Noch keine Meetings angelegt.</p>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

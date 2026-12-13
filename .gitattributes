@@ -1,0 +1,7 @@
+# Shell-Skripte und Server-Konfiguration brauchen im Betrieb Linux-Zeilenenden.
+*.sh text eol=lf
+*.conf text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf
+*.example text eol=lf

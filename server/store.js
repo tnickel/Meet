@@ -1,0 +1,66 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Speichert die Meetings in einer JSON-Datei. Für eine Handvoll Meetings pro Tag
+// reicht das aus und erspart eine Datenbank auf dem Server.
+export class MeetingStore {
+    constructor(filePath) {
+        this.filePath = filePath;
+        this.meetings = new Map();
+    }
+
+    load() {
+        try {
+            const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+            if (parsed && Array.isArray(parsed.meetings)) {
+                for (const meeting of parsed.meetings) {
+                    if (meeting && typeof meeting.code === 'string') {
+                        this.meetings.set(meeting.code, meeting);
+                    }
+                }
+            }
+        } catch (err) {
+            if (err.code !== 'ENOENT') throw err;
+        }
+        return this;
+    }
+
+    all() {
+        return [...this.meetings.values()].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+    }
+
+    get(code) {
+        return this.meetings.get(code);
+    }
+
+    add(meeting) {
+        this.meetings.set(meeting.code, meeting);
+        this.save();
+        return meeting;
+    }
+
+    update(code, changes) {
+        // Ohne diese Prüfung würde eine unbekannte Zahl einen Datensatz nur aus den
+        // Änderungen anlegen
+        if (!this.meetings.has(code)) throw new Error(`Meeting ${code} nicht gefunden.`);
+        const meeting = { ...this.meetings.get(code), ...changes };
+        this.meetings.set(code, meeting);
+        this.save();
+        return meeting;
+    }
+
+    remove(code) {
+        this.meetings.delete(code);
+        this.save();
+    }
+
+    // Erst in eine temporäre Datei schreiben, dann umbenennen: so bleibt die Datei
+    // auch bei einem Absturz mittendrin vollständig.
+    save() {
+        fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+        const tempFile = `${this.filePath}.${process.pid}.tmp`;
+        const content = JSON.stringify({ version: 1, meetings: this.all() }, null, 2);
+        fs.writeFileSync(tempFile, content, { mode: 0o600 });
+        fs.renameSync(tempFile, this.filePath);
+    }
+}

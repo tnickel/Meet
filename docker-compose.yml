@@ -1,0 +1,59 @@
+# Meet auf dem Server: der LiveKit-Video-Server und das Meet-Backend.
+# Vor dem ersten Start .env anlegen (Vorlage: deploy/.env.server.example).
+# Start: docker compose up -d --build
+
+# Protokolle der Container bleiben begrenzt: je 5 Dateien zu höchstens 10 MB, danach
+# werden die ältesten überschrieben. Ohne diese Angabe wüchsen sie unbegrenzt und
+# füllen irgendwann die Festplatte. Lesen: docker compose logs -f app
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  livekit:
+    image: livekit/livekit-server:v1.14.0
+    command: --config /etc/livekit.yaml
+    restart: unless-stopped
+    logging: *logging
+    # Direkt im Netz des Servers: LiveKit erreicht die Teilnehmer ohne Umweg über
+    # Docker, und die ufw-Regeln des Servers gelten ganz normal.
+    network_mode: host
+    volumes:
+      - ./livekit/prod.yaml:/etc/livekit.yaml:ro
+      - /etc/livekit/certs:/etc/livekit/certs:ro
+    environment:
+      - LIVEKIT_KEYS=${LIVEKIT_KEYS:?Bitte in .env eintragen}
+
+  app:
+    build: .
+    image: meet-app:latest
+    restart: unless-stopped
+    logging: *logging
+    # Ebenfalls im Server-Netz; die App lauscht laut .env nur auf 127.0.0.1:3005,
+    # nginx leitet https://meet.tnickel-ki.de dorthin weiter.
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      # Zeitstempel im Protokoll in Ortszeit statt UTC
+      - TZ=Europe/Berlin
+    volumes:
+      - meet-data:/app/data
+    depends_on:
+      - livekit
+    # docker compose ps zeigt (healthy), und ein hängengebliebener Prozess fällt auf.
+    # Der Zustand wird nicht automatisch neu gestartet, restart gilt nur für Beenden.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3005) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  # Fester Name, damit Sicherungen mit `docker run -v meet-data:/data …` das richtige
+  # Volume erwischen (ohne `name` hieße es meet_meet-data nach dem Ordner)
+  meet-data:
+    name: meet-data

@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { MeetingStore } from '../server/store.js';
+import { meetingData, minutesFromNow, tempDir } from './helpers.js';
+
+const newFile = () => path.join(tempDir('meet-store-'), 'data', 'meetings.json');
+
+describe('MeetingStore', () => {
+    it('startet ohne Datei leer', () => {
+        assert.deepEqual(new MeetingStore(newFile()).load().all(), []);
+    });
+
+    it('schreibt, ändert, löscht und lädt wieder', () => {
+        const file = newFile();
+        const store = new MeetingStore(file).load();
+        store.add(meetingData('222222', minutesFromNow(-10), minutesFromNow(20), { title: 'zweiter' }));
+        store.add(meetingData('111111', minutesFromNow(-30), minutesFromNow(-10), { title: 'erster' }));
+        store.update('222222', { endedAt: minutesFromNow(0) });
+        store.add(meetingData('333333', minutesFromNow(0), minutesFromNow(30)));
+        store.remove('333333');
+
+        assert.deepEqual(store.all().map((meeting) => meeting.code), ['111111', '222222']);
+        assert.equal(store.get('222222').title, 'zweiter');
+        assert.equal(store.get('333333'), undefined);
+
+        const reloaded = new MeetingStore(file).load();
+        assert.deepEqual(reloaded.all(), store.all());
+        assert.equal(reloaded.get('222222').endedAt, minutesFromNow(0));
+    });
+
+    it('hinterlässt keine temporäre Datei', () => {
+        const file = newFile();
+        new MeetingStore(file).load().add(meetingData('123456', minutesFromNow(0), minutesFromNow(10)));
+        assert.deepEqual(fs.readdirSync(path.dirname(file)), ['meetings.json']);
+    });
+
+    it('meldet eine kaputte Datei statt Daten zu verlieren', () => {
+        const file = newFile();
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, '{ kaputt');
+        assert.throws(() => new MeetingStore(file).load());
+    });
+
+    it('legt für eine unbekannte Zahl keinen Datensatz an', () => {
+        const file = newFile();
+        const store = new MeetingStore(file).load();
+        store.add(meetingData('123456', minutesFromNow(0), minutesFromNow(30)));
+        assert.throws(() => store.update('654321', { closedAt: minutesFromNow(5) }), /654321 nicht gefunden/);
+        assert.deepEqual(store.all().map((meeting) => meeting.code), ['123456']);
+        assert.deepEqual(new MeetingStore(file).load().all().map((meeting) => meeting.code), ['123456']);
+    });
+
+    it('lädt Datensätze ohne Zahl nicht', () => {
+        const file = newFile();
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ version: 1, meetings: [{ title: 'ohne Zahl' }, null, { code: '123456', startsAt: 'x' }] }));
+        assert.deepEqual(new MeetingStore(file).load().all().map((meeting) => meeting.code), ['123456']);
+    });
+});

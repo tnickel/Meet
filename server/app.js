@@ -1,0 +1,490 @@
+import express from 'express';
+import path from 'node:path';
+import { rootDir } from './config.js';
+import {
+    CODE_PATTERN,
+    statusOf,
+    normalizeName,
+    normalizeTitle,
+    validateWindow,
+    generateCode,
+    adminMeeting,
+} from './meetings.js';
+import { verifyPassword, parseCookies, Sessions } from './auth.js';
+import { RateLimiter, addressKey } from './limiter.js';
+import { Lockout, ManyAddresses } from './lockout.js';
+import { LiveKitService } from './livekit.js';
+
+export const publicDir = path.join(rootDir, 'public');
+
+const isoNow = (at) => new Date(at()).toISOString();
+
+// Schutz der Anmeldung vor dem Durchprobieren von Passwörtern (siehe lockout.js): Je
+// Adresse (bei IPv6: je Adressblock) drei Fehler frei, dann Wartezeit von 30 Sekunden,
+// mit jedem weiteren Fehler verdoppelt, höchstens 15 Minuten. Wer die Adresse wechselt,
+// fällt in die zweite Sperre: Zehn Fehler aus drei Adressen in einer Viertelstunde
+// pausieren die Anmeldung für alle. Ein Einzelner kann das nie auslösen.
+const LOGIN_LOCK = {
+    address: { free: 3, baseMs: 30_000, maxMs: 15 * 60_000 },
+    everywhere: { addresses: 3, total: 10, windowMs: 15 * 60_000 },
+};
+const EVERYONE = '*';
+
+// Eine Wartezeit für Menschen: „30 Sekunden", „1 Minute", „15 Minuten"
+const waitText = (ms) => {
+    const seconds = Math.max(1, Math.ceil(ms / 1000));
+    if (seconds < 60) return `${seconds} Sekunden`;
+    const minutes = Math.round(seconds / 60);
+    return `${minutes} Minute${minutes === 1 ? '' : 'n'}`;
+};
+
+// Fehler, der als JSON-Antwort mit Statuscode an den Client geht
+export class ApiError extends Error {
+    constructor(status, message, extra = {}) {
+        super(message);
+        this.status = status;
+        this.extra = extra;
+    }
+}
+
+// Leitet eine abgelehnte Promise an die Fehlerbehandlung von Express weiter
+const handle = (fn) => (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+};
+
+// Sicherheitskopfzeilen für alle Antworten. connect-src muss die Adressen von LiveKit
+// enthalten, weil der Browser von dort Ton und Bild lädt: die Leitung (ws:// bzw. wss://)
+// und dieselbe Adresse über http(s). Letztere fragt die LiveKit-Bibliothek beim
+// Wiederverbinden zuerst ab (/rtc/v1/validate); fehlt sie, scheitert jeder Versuch
+// daran (gemessen am 13.12.2026: die Rückkehr dauerte 50 s statt weniger Sekunden).
+function securityHeaders(config) {
+    const connectSources = ["'self'"];
+    try {
+        const livekit = new URL(config.livekit.publicUrl);
+        connectSources.push(livekit.origin);
+        const twin = livekit.protocol === 'wss:' ? 'https:' : livekit.protocol === 'ws:' ? 'http:' : null;
+        if (twin) connectSources.push(`${twin}//${livekit.host}`);
+    } catch {
+        // Ungültige Adressen werden beim Start gemeldet
+    }
+    const csp = [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self'",
+        // wasm-unsafe-eval erlaubt ausschließlich WebAssembly. Das braucht die
+        // Hintergrund-Erkennung (Weichzeichner, Hintergrundbilder); eigener
+        // Skripttext bleibt damit verboten.
+        "script-src 'self' 'wasm-unsafe-eval'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "media-src 'self' blob:",
+        "worker-src 'self'",
+        `connect-src ${connectSources.join(' ')}`,
+    ].join('; ');
+    const headers = {
+        'Content-Security-Policy': csp,
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)',
+    };
+    if (config.secureCookies) headers['Strict-Transport-Security'] = 'max-age=31536000';
+
+    return (_req, res, next) => {
+        res.set(headers);
+        next();
+    };
+}
+
+// Schutz vor Cross-Site-Anfragen: ändernde Requests müssen von der eigenen Seite kommen
+function originGuard(config) {
+    return (req, res, next) => {
+        const { origin } = req.headers;
+        const readOnly = req.method === 'GET' || req.method === 'HEAD';
+        if (origin && !readOnly && origin !== config.baseUrl) {
+            return res.status(403).json({ error: 'Ungültige Herkunft der Anfrage.' });
+        }
+        return next();
+    };
+}
+
+const clientIp = (req) => (req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/i, '');
+
+const sendPage = (res, file) =>
+    res.sendFile(path.join(publicDir, file), { headers: { 'Cache-Control': 'no-cache' } });
+
+// Baut die komplette Express-App. Abhängigkeiten werden übergeben, damit sie in
+// Tests austauschbar sind.
+export function createApp({ config, store, livekit, now = () => Date.now(), log = console, newCode = generateCode }) {
+    const app = express();
+    const sessions = new Sessions({ secret: config.sessionSecret, ttlSeconds: config.limits.sessionTtlSeconds });
+    const joinLimiter = new RateLimiter({ windowMs: 60_000, max: 20 });
+    const addressLock = new Lockout(LOGIN_LOCK.address);
+    const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
+
+    // Meldungen über Anfragen, die der Absender verschuldet hat, sind je Adresse begrenzt:
+    // Mit einem Strom sinnloser Anfragen ließe sich sonst das Protokoll überspülen, und
+    // die Spuren eines echten Angriffs verschwänden (Docker behält 5 Dateien je 10 MB).
+    // Was über die Zahl hinausgeht, steht in einer Zeile zusammengefasst.
+    const noiseLimiter = new RateLimiter({ windowMs: 60_000, max: 30 });
+    const summarized = new Set();
+    const warnAbout = (ip, message) => {
+        const key = addressKey(ip);
+        if (noiseLimiter.hit(key, now()).allowed) {
+            summarized.delete(key);
+            log.warn(message);
+        } else if (!summarized.has(key)) {
+            if (summarized.size >= 10_000) summarized.clear();
+            summarized.add(key);
+            log.warn(`${message} – weitere derartige Meldungen dieser Adresse in dieser Minute unterdrückt`);
+        }
+    };
+
+    // Die Passwortprüfung belegt je Versuch 128 MiB Arbeitsspeicher. Höchstens zwei laufen
+    // zur gleichen Zeit, die übrigen warten der Reihe nach: So bleibt der Bedarf auch bei
+    // einem Ansturm begrenzt (die Wartezeiten nach Fehlversuchen lassen ohnehin nur wenige
+    // Versuche zu).
+    let checking = 0;
+    const waitingChecks = [];
+    const verifyInTurn = async (password, hash) => {
+        if (checking >= 2) await new Promise((resolve) => waitingChecks.push(resolve));
+        checking += 1;
+        try {
+            return await verifyPassword(password, hash);
+        } finally {
+            checking -= 1;
+            waitingChecks.shift()?.();
+        }
+    };
+
+    app.disable('x-powered-by');
+
+    // Hinter nginx steht die Adresse des Besuchers in der Kopfzeile, die nginx ergänzt.
+    // Geglaubt wird sie nur, wenn die Anfrage vom eigenen Server kommt (127.0.0.1, also
+    // von nginx). Kommt sie von woanders, ist schon die Verbindung die Adresse des
+    // Besuchers, und eine mitgeschickte Angabe könnte keine Begrenzung umgehen.
+    app.set('trust proxy', config.trustProxy ? 'loopback' : false);
+
+    // Die Pfade gelten nur in genau dieser Schreibweise: nginx begrenzt /api/join und
+    // /api/admin/login als exakte Fundstellen. Über /API/JOIN käme man sonst zum
+    // gleichen Handler, vorbei an dieser Begrenzung.
+    app.set('case sensitive routing', true);
+    app.set('strict routing', true);
+
+    app.use(securityHeaders(config));
+    app.use(originGuard(config));
+    app.use('/api', (_req, res, next) => {
+        res.set('Cache-Control', 'no-store');
+        next();
+    });
+    app.use('/api', express.json({ limit: '16kb' }));
+
+    // ─── Öffentliche Schnittstelle ───────────────────────────
+
+    app.get('/api/health', (_req, res) => {
+        res.json({ ok: true });
+    });
+
+    app.post(
+        '/api/join',
+        handle(async (req, res) => {
+            const ip = clientIp(req);
+            const limit = joinLimiter.hit(addressKey(ip), now());
+            if (!limit.allowed) {
+                res.set('Retry-After', String(limit.retryAfterSec));
+                throw new ApiError(429, 'Zu viele Versuche. Bitte kurz warten.');
+            }
+
+            const body = req.body || {};
+            const code = typeof body.code === 'string' ? body.code.trim() : '';
+            const name = normalizeName(body.name, config.limits.nameMaxLength);
+            if (!CODE_PATTERN.test(code) || !name) {
+                log.warn(`Beitritt abgelehnt: Name oder Meeting-Zahl fehlt bzw. ist ungültig (${ip})`);
+                throw new ApiError(400, 'Bitte Namen und die 6-stellige Meeting-Zahl eingeben.');
+            }
+
+            const meeting = store.get(code);
+            if (!meeting) {
+                log.warn(`Beitritt abgelehnt: unbekannte Zahl (${ip})`);
+                throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
+            }
+
+            const reject = (status, message, extra = {}) => {
+                log.warn(`Beitritt abgelehnt: ${message} (${code}, ${ip})`);
+                throw new ApiError(status, message, extra);
+            };
+
+            const before = statusOf(meeting, now());
+            if (before === 'scheduled') {
+                reject(409, 'Das Meeting hat noch nicht begonnen.', { startsAt: meeting.startsAt });
+            }
+            if (before === 'ended') reject(410, 'Dieses Meeting ist beendet.');
+
+            const { maxParticipants, limits } = config;
+            try {
+                await livekit.ensureRoom(code);
+                const participants = await livekit.countParticipants(code);
+                if (participants >= maxParticipants) {
+                    reject(403, `Dieses Meeting ist voll (maximal ${maxParticipants} Personen).`);
+                }
+                // Während der LiveKit-Anfragen kann die Zeit abgelaufen sein
+                const at = now();
+                if (statusOf(meeting, at) !== 'active') reject(410, 'Dieses Meeting ist beendet.');
+
+                const remainingSeconds = Math.floor((Date.parse(meeting.endsAt) - at) / 1000);
+                const token = await livekit.joinToken({
+                    room: code,
+                    identity: LiveKitService.newIdentity(),
+                    name,
+                    ttlSeconds: Math.min(
+                        Math.max(remainingSeconds, limits.tokenTtlMinSeconds),
+                        limits.tokenTtlMaxSeconds,
+                    ),
+                });
+                // Namen gehören nicht ins Protokoll: Zum Zuordnen genügen Zahl, Adresse und Zeit
+                log.info(`Beitritt ${code} von ${ip}`);
+                res.json({
+                    url: config.livekit.publicUrl,
+                    token,
+                    meeting: { code, endsAt: meeting.endsAt, maxParticipants },
+                });
+            } catch (err) {
+                if (err instanceof ApiError) throw err;
+                log.error(`Beitritt ${code} fehlgeschlagen (LiveKit nicht erreichbar):`, err);
+                throw new ApiError(503, 'Der Meetingserver ist gerade nicht erreichbar. Bitte erneut versuchen.');
+            }
+        }),
+    );
+
+    // ─── Admin-Anmeldung ─────────────────────────────────────
+
+    // Name des Anmelde-Cookies. Mit HTTPS trägt er die Vorsilbe __Host-: Dann nimmt der
+    // Browser für diesen Namen nur Cookies von dieser Seite selbst, keine von einer
+    // anderen Seite auf derselben Domain. Sonst könnte so eine ein gleichnamiges Cookie
+    // unterschieben, das die Anmeldung lahmlegt.
+    const SESSION_COOKIE = config.secureCookies ? '__Host-meet_session' : 'meet_session';
+    const sessionValue = (req) => parseCookies(req.headers.cookie)[SESSION_COOKIE];
+
+    const sessionCookie = (value, maxAge) => {
+        const parts = [`${SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
+        if (config.secureCookies) parts.push('Secure');
+        return parts.join('; ');
+    };
+
+    function requireAdmin(req, _res, next) {
+        const value = sessionValue(req);
+        if (!sessions.verify(value, now())) {
+            return next(new ApiError(401, 'Nicht angemeldet.'));
+        }
+        req.sessionValue = value;
+        return next();
+    }
+
+    app.post(
+        '/api/admin/login',
+        handle(async (req, res) => {
+            const ip = clientIp(req);
+            const key = addressKey(ip);
+
+            // Während einer Wartezeit wird das Passwort nicht einmal geprüft: So gibt es
+            // nichts mehr zu raten, und die Seite zeigt an, wie lange sie dauert
+            const refuse = (ms, message) => {
+                const retryAfterSec = Math.max(1, Math.ceil(ms / 1000));
+                res.set('Retry-After', String(retryAfterSec));
+                throw new ApiError(429, message, { retryAfterSec });
+            };
+            const everywhere = everywhereLock.wait(now());
+            if (everywhere > 0) {
+                warnAbout(ip, `Anmeldung abgewiesen: pausiert für alle, noch ${waitText(everywhere)} (${ip})`);
+                refuse(everywhere, `Zu viele falsche Anmeldeversuche insgesamt. Die Anmeldung pausiert für alle: Bitte ${waitText(everywhere)} warten.`);
+            }
+
+            // Über die Zulassung wird entschieden, bevor das Passwort geprüft wird: Bekämen
+            // hundert Anfragen auf einmal je eine Prüfung, wäre mit dem dritten Fehler noch
+            // keiner fehlgeschlagen (siehe Lockout). `at` gehört zum Versuch wie ein Beleg.
+            const at = now();
+            const gate = addressLock.enter(key, at);
+            if (!gate.allowed) {
+                if (gate.reason === 'busy') {
+                    warnAbout(ip, `Anmeldung abgewiesen: ein Versuch dieser Adresse läuft noch (${ip})`);
+                    refuse(gate.waitMs, 'Ein Anmeldeversuch läuft noch. Bitte kurz warten.');
+                }
+                warnAbout(ip, `Anmeldung abgewiesen: Wartezeit nach Fehlversuchen, noch ${waitText(gate.waitMs)} (${ip})`);
+                // refuse wirft stets, also endet hier jeder abgelehnte Versuch
+                refuse(gate.waitMs, `Zu viele Fehlversuche. Bitte ${waitText(gate.waitMs)} warten, dann erneut versuchen.`);
+            }
+            everywhereLock.add(key, at);
+
+            let correct = false;
+            let failed = { failures: 0, waitMs: 0 };
+            try {
+                const body = req.body || {};
+                const username = typeof body.username === 'string' ? body.username : '';
+                const password = typeof body.password === 'string' ? body.password : '';
+                // Das Passwort wird immer geprüft, auch bei unbekanntem Namen: so verrät die
+                // Dauer nicht, ob der Name stimmt
+                correct = (await verifyInTurn(password, config.adminPasswordHash)) && username === config.adminUser;
+            } finally {
+                // Jeder zugelassene Versuch wird gemeldet, auch wenn unerwartet etwas
+                // dazwischenkommt (dann als Fehlversuch): Sonst gülte er für die Adresse
+                // als ewig laufend.
+                if (correct) {
+                    // Die richtige Anmeldung stellt die Wartezeit dieser Adresse zurück. Was
+                    // anderswo fehlgeschlagen ist, verfällt von selbst (eine Viertelstunde):
+                    // ein Erfolgs-Login soll keinem Rater frisches Budget geben
+                    addressLock.pass(key);
+                    everywhereLock.remove(key, at);
+                } else {
+                    // Name und Passwort gehören nicht ins Protokoll
+                    log.warn(`Anmeldung fehlgeschlagen (${ip})`);
+                    failed = addressLock.fail(key, now());
+                    if (failed.waitMs > 0) {
+                        log.warn(`Anmeldung für diese Adresse pausiert: Wartezeit ${waitText(failed.waitMs)} nach ${failed.failures} Fehlversuchen (${ip})`);
+                    }
+                    if (everywhereLock.wait(now()) > 0) {
+                        log.warn(`Anmeldung pausiert für alle: ${LOGIN_LOCK.everywhere.total} Versuche aus ${LOGIN_LOCK.everywhere.addresses} Adressen in kurzer Zeit`);
+                    }
+                }
+            }
+            if (!correct) {
+                // Der Versuch, der die Wartezeit auslöst, war noch ein falscher: Er meldet
+                // den Fehler und die Wartezeit, damit die Seite sie gleich zeigen kann
+                const extra = failed.waitMs > 0 ? { retryAfterSec: Math.ceil(failed.waitMs / 1000) } : {};
+                throw new ApiError(401, 'Benutzername oder Passwort ist falsch.', extra);
+            }
+
+            res.setHeader('Set-Cookie', sessionCookie(sessions.issue(now()), config.limits.sessionTtlSeconds));
+            log.info(`Admin angemeldet (${ip})`);
+            res.json({ ok: true, user: config.adminUser });
+        }),
+    );
+
+    app.post(
+        '/api/admin/logout',
+        handle(async (req, res) => {
+            sessions.revoke(sessionValue(req));
+            res.setHeader('Set-Cookie', sessionCookie('', 0));
+            res.json({ ok: true });
+        }),
+    );
+
+    app.get('/api/admin/session', requireAdmin, (req, res) => {
+        res.json({ authenticated: true, user: config.adminUser });
+    });
+
+    // ─── Admin: Meetings verwalten ───────────────────────────
+
+    const withParticipants = async (meeting, at) => {
+        let participants = 0;
+        if (!meeting.closedAt && statusOf(meeting, at) === 'active') {
+            participants = await livekit.countParticipants(meeting.code).catch(() => 0);
+        }
+        return { ...adminMeeting(meeting, config.baseUrl, at), participants };
+    };
+
+    app.get(
+        '/api/admin/meetings',
+        requireAdmin,
+        handle(async (_req, res) => {
+            const at = now();
+            const meetings = await Promise.all(store.all().map((meeting) => withParticipants(meeting, at)));
+            res.json({ meetings, maxParticipants: config.maxParticipants });
+        }),
+    );
+
+    app.post(
+        '/api/admin/meetings',
+        requireAdmin,
+        handle(async (req, res) => {
+            const at = now();
+            const body = req.body || {};
+            const errors = validateWindow(body, at);
+            if (errors.length) throw new ApiError(400, errors[0], { errors });
+
+            const open = store.all().filter((meeting) => statusOf(meeting, at) !== 'ended');
+            if (open.length >= config.limits.maxOpenMeetings) {
+                throw new ApiError(400, `Es gibt bereits ${config.limits.maxOpenMeetings} offene Meetings.`);
+            }
+
+            // Vergebene Zahlen werden erst nach 30 Tagen wieder frei gegeben
+            const code = newCode((candidate) => Boolean(store.get(candidate)));
+            const meeting = store.add({
+                code,
+                title: normalizeTitle(body.title, config.limits.titleMaxLength),
+                startsAt: new Date(Date.parse(body.startsAt)).toISOString(),
+                endsAt: new Date(Date.parse(body.endsAt)).toISOString(),
+                createdAt: isoNow(now),
+            });
+            log.info(`Meeting ${code} angelegt`);
+            res.status(201).json({ meeting: await withParticipants(meeting, at) });
+        }),
+    );
+
+    app.post(
+        '/api/admin/meetings/:code/end',
+        requireAdmin,
+        handle(async (req, res) => {
+            const meeting = CODE_PATTERN.test(req.params.code) ? store.get(req.params.code) : undefined;
+            if (!meeting) throw new ApiError(404, 'Meeting nicht gefunden.');
+
+            // Den Raum sofort auflösen. Erreicht LiveKit nicht, übernimmt der Scheduler.
+            const patch = { endedAt: meeting.endedAt || isoNow(now) };
+            try {
+                await livekit.deleteRoom(meeting.code);
+                if (!meeting.closedAt) patch.closedAt = isoNow(now);
+            } catch (err) {
+                log.error(`Raum ${meeting.code} konnte nicht beendet werden:`, err);
+            }
+            const updated = store.update(meeting.code, patch);
+            log.info(`Meeting ${meeting.code} beendet`);
+            res.json({ meeting: adminMeeting(updated, config.baseUrl, now()) });
+        }),
+    );
+
+    // ─── Seiten ──────────────────────────────────────────────
+
+    // /123456 zeigt die Einstiegsseite mit ausgefüllter Meeting-Zahl. Die Seiten (nicht
+    // die Schnittstellen) nehmen den Schrägstrich am Ende und jede Schreibweise an.
+    app.get(/^\/\d{6}\/?$/i, (_req, res) => sendPage(res, 'index.html'));
+    app.get('/', (_req, res) => sendPage(res, 'index.html'));
+    app.get(/^\/admin\/?$/i, (_req, res) => sendPage(res, 'admin.html'));
+    app.use(express.static(publicDir, { index: false }));
+
+    app.use('/api', (_req, res) => {
+        res.status(404).json({ error: 'Nicht gefunden.' });
+    });
+    app.use((_req, res) => {
+        res.status(404).type('text/plain').send('Nicht gefunden');
+    });
+
+    // ─── Fehlerbehandlung ────────────────────────────────────
+
+    app.use((err, req, res, next) => {
+        if (res.headersSent) return next(err);
+        if (err instanceof ApiError) {
+            return res.status(err.status).json({ error: err.message, ...err.extra });
+        }
+        // Vom Absender verschuldet: je Adresse begrenzt protokolliert (siehe warnAbout)
+        const ip = clientIp(req);
+        if (err?.type === 'entity.parse.failed') {
+            warnAbout(ip, `Ungültige Anfrage (kein lesbares JSON) von ${ip}`);
+            return res.status(400).json({ error: 'Ungültige Anfrage.' });
+        }
+        if (err?.type === 'entity.too.large') {
+            warnAbout(ip, `Zu große Anfrage von ${ip}`);
+            return res.status(413).json({ error: 'Anfrage zu groß.' });
+        }
+        // Weitere vom Absender verursachte Fehler (etwa ein nicht unterstütztes
+        // Zeichenformat): melden, aber nicht als Serverfehler zählen
+        if (err?.status >= 400 && err.status < 500) {
+            warnAbout(ip, `Ungültige Anfrage (${err.type || err.message}) von ${ip}`);
+            return res.status(err.status).json({ error: 'Ungültige Anfrage.' });
+        }
+        log.error('Unerwarteter Fehler:', err);
+        return res.status(500).json({ error: 'Es ist ein unerwarteter Fehler aufgetreten.' });
+    });
+
+    return app;
+}

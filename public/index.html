@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Videomeeting im Browser: Namen eingeben und mit der 6-stelligen Meeting-Zahl beitreten.">
+    <meta name="robots" content="noindex">
+    <title>Meeting beitreten</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/app.bundle.js" defer></script>
+</head>
+<body>
+    <main class="screen center" id="join-view">
+        <form class="card" id="join-form" autocomplete="off" novalidate>
+            <p class="eyebrow">Video-Meeting</p>
+            <h1>Am Meeting teilnehmen</h1>
+            <p class="lead">Deinen Namen und die 6-stellige Meeting-Zahl eingeben.</p>
+
+            <label class="field">
+                <span class="field-label">Dein Name</span>
+                <input class="input" id="name-input" name="name" type="text" maxlength="40" autocomplete="nickname" placeholder="z. B. Anna Schmidt">
+            </label>
+
+            <label class="field">
+                <span class="field-label">Meeting-Zahl</span>
+                <!-- Bewusst ohne maxlength: Der Browser würde Eingefügtes erst auf sechs Zeichen kürzen
+                     („483 921" würde zu „48392"), bevor das Programm Leerzeichen und Buchstaben entfernt -->
+                <input class="input input-code" id="code-input" name="code" type="text" inputmode="numeric" pattern="\d{6}" placeholder="123456">
+            </label>
+
+            <p class="message" id="join-message" role="alert" hidden></p>
+            <button class="btn btn-primary btn-block" type="submit" id="join-button">Teilnehmen</button>
+        </form>
+        <a class="quiet-link" href="/admin">Verwaltung</a>
+    </main>
+
+    <section class="room" id="room-view" hidden aria-label="Meeting">
+        <header class="room-header">
+            <div class="room-id">
+                <span class="eyebrow">Meeting</span>
+                <span class="room-code" id="room-code"></span>
+            </div>
+            <!-- Am Handy bleibt nur „bis HH:MM" von der Restzeit (style.css) -->
+            <div class="room-time" id="room-time"><span class="time-clock"></span><span class="time-left"></span><span class="time-until"></span></div>
+            <div class="room-connection" id="room-connection" data-level="unknown" data-state="pending">
+                <span class="connection-icon" data-icon="signal"></span><span id="room-connection-value">–</span>
+            </div>
+            <div class="room-people" id="room-people"></div>
+        </header>
+
+        <div class="room-body">
+            <div class="stage">
+                <div class="tiles" id="tiles" data-count="0">
+                    <div class="tile-strip"></div>
+                </div>
+                <div class="banner" id="banner" role="status" hidden></div>
+            </div>
+
+            <aside class="chat" id="chat" hidden aria-label="Chat">
+                <div class="chat-header">
+                    <h2>Chat</h2>
+                    <button class="icon-button" type="button" id="chat-close" data-icon="close" aria-label="Chat schließen"></button>
+                </div>
+                <ol class="chat-messages" id="chat-messages"></ol>
+                <form class="chat-form" id="chat-form">
+                    <input class="input" id="chat-input" maxlength="500" autocomplete="off" placeholder="Nachricht schreiben…" aria-label="Nachricht">
+                    <button class="btn btn-secondary btn-small" type="submit">Senden</button>
+                </form>
+            </aside>
+        </div>
+
+        <!-- Die Hinweise (title) nennen den Zweck auch dann, wenn in einem schmalen Fenster
+             nur die Symbole zu sehen sind; Mikrofon, Kamera und Bildschirm passen ihn an
+             (syncControls in app.js) -->
+        <footer class="controls" role="group" aria-label="Bedienung">
+            <button class="control" type="button" id="toggle-mic" aria-pressed="true" title="Mikrofon">
+                <span class="control-icon"></span><span class="control-label">Mikrofon</span>
+            </button>
+            <button class="control" type="button" id="toggle-camera" aria-pressed="true" title="Kamera">
+                <span class="control-icon"></span><span class="control-label">Kamera</span>
+            </button>
+            <button class="control" type="button" id="toggle-hintergrund" aria-pressed="false" title="Hintergrund" hidden>
+                <span class="control-icon" data-icon="hintergrund"></span><span class="control-label">Hintergrund</span>
+            </button>
+            <button class="control" type="button" id="toggle-screen" aria-pressed="false" title="Bildschirm teilen">
+                <span class="control-icon"></span><span class="control-label">Bildschirm teilen</span>
+            </button>
+            <span class="controls-separator"></span>
+            <button class="control" type="button" id="toggle-chat" aria-pressed="false" title="Chat">
+                <span class="control-icon" data-icon="chat"></span><span class="control-label">Chat</span>
+                <span class="badge-count" id="chat-badge" hidden></span>
+            </button>
+            <button class="control" type="button" id="toggle-settings" title="Geräte">
+                <span class="control-icon" data-icon="settings"></span><span class="control-label">Geräte</span>
+            </button>
+            <span class="controls-separator"></span>
+            <button class="control control-leave" type="button" id="leave" title="Meeting verlassen">
+                <span class="control-icon" data-icon="leave"></span><span class="control-label">Verlassen</span>
+            </button>
+        </footer>
+
+        <!-- Für Vorlesegeräte: meldet Nachrichten, während der Chat geschlossen ist.
+             Steht außerhalb des Chats, weil Verborgenes nicht vorgelesen wird -->
+        <p class="visually-hidden" role="status" id="chat-hinweis"></p>
+
+        <dialog class="dialog" id="settings-dialog">
+            <div class="dialog-header">
+                <h2>Geräte</h2>
+                <button class="icon-button" type="button" id="settings-close" data-icon="close" aria-label="Schließen"></button>
+            </div>
+            <label class="field">
+                <span class="field-label">Mikrofon</span>
+                <select class="input" id="mic-select"></select>
+            </label>
+            <label class="field">
+                <span class="field-label">Kamera</span>
+                <select class="input" id="camera-select"></select>
+            </label>
+            <label class="field" id="speaker-field" hidden>
+                <span class="field-label">Lautsprecher</span>
+                <select class="input" id="speaker-select"></select>
+            </label>
+        </dialog>
+
+        <dialog class="dialog dialog-hintergrund" id="hintergrund-dialog">
+            <div class="dialog-header">
+                <h2>Hintergrund</h2>
+                <button class="icon-button" type="button" id="hintergrund-close" data-icon="close" aria-label="Schließen"></button>
+            </div>
+            <p class="dialog-hinweis">Was hinter dir zu sehen ist, bei allen im Meeting.</p>
+            <div class="hintergrund-grid" id="hintergrund-grid" role="radiogroup" aria-label="Hintergrund"></div>
+            <p class="dialog-hinweis" id="hintergrund-status" role="status" hidden></p>
+            <p class="message" id="hintergrund-message" role="alert" hidden></p>
+            <!-- Die Dateiauswahl öffnet die Kachel „Eigenes Bild" -->
+            <input type="file" id="hintergrund-datei" accept="image/*" hidden>
+        </dialog>
+
+        <div class="overlay" id="overlay" hidden>
+            <div class="card overlay-card">
+                <div class="spinner" id="overlay-spinner" hidden></div>
+                <h2 id="overlay-title" tabindex="-1"></h2>
+                <p id="overlay-text"></p>
+                <div class="overlay-actions" id="overlay-actions"></div>
+            </div>
+        </div>
+    </section>
+</body>
+</html>

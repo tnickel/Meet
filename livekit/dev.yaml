@@ -1,0 +1,21 @@
+# LiveKit-Konfiguration nur für lokale Tests: ohne TLS, nur localhost.
+# Die Konfiguration für den Server liegt in livekit/prod.yaml.
+port: 7880
+bind_addresses:
+  - 127.0.0.1
+
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+
+keys:
+  devkey: meet-local-dev-secret-meet-local-dev-secret
+
+room:
+  # Räume legt nur das Meet-Backend an. So kann ein abgelaufenes Token keinen
+  # bereits beendeten Raum nicht wieder aufmachen.
+  auto_create: false
+
+logging:
+  level: info

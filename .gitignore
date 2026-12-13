@@ -1,0 +1,16 @@
+# Abhängigkeiten
+node_modules/
+
+# Gebündeltes Frontend (wird mit `npm run build` erzeugt)
+public/js/*.bundle.js
+public/js/*.bundle.js.map
+
+# Einstellungen und Daten (enthalten Schlüssel)
+.env
+data/
+
+# Nur für lokale Tests: heruntergeladenes LiveKit-Programm
+.tools/
+
+# WebAssembly der Hintergrund-Erkennung: wird beim Bündeln aus den Abhängigkeiten kopiert
+public/hintergrund/wasm/

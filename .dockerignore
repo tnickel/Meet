@@ -1,0 +1,11 @@
+node_modules
+public/js/*.bundle.js
+public/js/*.bundle.js.map
+.env
+data
+# Sicherungen auf dem Server; enthalten eine Kopie der .env
+backups
+.tools
+.git
+test
+*.log

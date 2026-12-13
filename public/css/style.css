@@ -1,0 +1,1366 @@
+:root {
+    --bg-dark: #0f172a;
+    /* Slate 900 */
+    --bg-darker: #020617;
+    /* Slate 950 */
+    --bg-surface: #1e293b;
+    /* Slate 800 */
+    --bg-surface-light: #334155;
+    /* Slate 700 */
+
+    --text-primary: #f8fafc;
+    /* Slate 50 */
+    --text-secondary: #94a3b8;
+    /* Slate 400 */
+
+    --accent-cyan: #06b6d4;
+    /* Cyan 500 */
+    --accent-purple: #8b5cf6;
+    /* Violet 500 */
+    --accent-mixed: linear-gradient(135deg, var(--accent-cyan) 0%, var(--accent-purple) 100%);
+
+    --danger: #ef4444;
+    --success: #34d399;
+    --warning: #fbbf24;
+
+    --glass-bg: rgba(30, 41, 59, 0.4);
+    --glass-border: rgba(255, 255, 255, 0.1);
+
+    /* Serifenlose Ersatzschreiben für jedes Betriebssystem, falls Outfit/Inter fehlen */
+    --font-heading: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+    --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+
+    --transition: all 0.3s ease;
+    color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    font-family: var(--font-body);
+    line-height: 1.5;
+    color: var(--text-primary);
+    background:
+        radial-gradient(ellipse at top, rgba(139, 92, 246, 0.18), transparent 55%),
+        radial-gradient(ellipse at bottom right, rgba(6, 182, 212, 0.14), transparent 50%),
+        var(--bg-darker);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+h1,
+h2 {
+    margin: 0;
+    font-family: var(--font-heading);
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+h1 {
+    font-size: 1.75rem;
+}
+
+h2 {
+    font-size: 1.25rem;
+}
+
+p {
+    margin: 0;
+}
+
+.icon {
+    width: 1.35em;
+    height: 1.35em;
+    flex: none;
+}
+
+/* ─── Schaltflächen ───────────────────────────────────── */
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.8rem 1.8rem;
+    border: none;
+    border-radius: 30px;
+    font-family: var(--font-body);
+    font-size: 1rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.btn-primary {
+    background: var(--accent-mixed);
+    color: white;
+    box-shadow: 0 4px 15px rgba(6, 182, 212, 0.3);
+}
+
+.btn-primary:hover {
+    box-shadow: 0 6px 20px rgba(6, 182, 212, 0.5);
+    transform: translateY(-2px);
+}
+
+.btn-secondary {
+    background: transparent;
+    color: var(--text-primary);
+    border: 1px solid var(--glass-border);
+}
+
+.btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.btn-danger {
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+}
+
+.btn-danger:hover {
+    background: rgba(239, 68, 68, 0.26);
+}
+
+.btn-small {
+    padding: 0.45rem 1.1rem;
+    font-size: 0.9rem;
+}
+
+.btn-block {
+    width: 100%;
+}
+
+.btn:disabled {
+    opacity: 0.6;
+    cursor: progress;
+    transform: none;
+}
+
+.btn:focus-visible,
+.control:focus-visible,
+.icon-button:focus-visible {
+    outline: 2px solid var(--accent-cyan);
+    outline-offset: 2px;
+}
+
+/* 44 px im Geviert: das Kreuz bleibt klein, die Trefferfläche reicht für einen Daumen */
+.icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.icon-button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+}
+
+/* ─── Karten und Formulare ────────────────────────────── */
+
+.screen.center {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5rem;
+    padding: 1.5rem;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    max-width: 26rem;
+    padding: 2rem;
+    border: 1px solid var(--glass-border);
+    border-radius: 24px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 20px 60px rgba(2, 6, 23, 0.55);
+}
+
+.eyebrow {
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    background: var(--accent-mixed);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.lead {
+    font-size: 0.95rem;
+    color: var(--text-secondary);
+}
+
+.muted {
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.field-label {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+/* Felder untereinander; nebeneinander fassen die zwei Datumfelder nicht in die Karte */
+.field-list {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.input {
+    width: 100%;
+    padding: 0.75rem 1rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    background: rgba(2, 6, 23, 0.6);
+    color: var(--text-primary);
+    font: inherit;
+    transition: var(--transition);
+}
+
+/* Heller als zuvor (#64748b): auf dem dunklen Feld hatte der Ort 4,2 : 1, für kleine
+   Schrift verlangt sind 4,5 : 1. Etwas dunkler als echter Text, damit beides unterscheidbar bleibt */
+.input::placeholder {
+    color: #7e8ca3;
+}
+
+.input:focus {
+    outline: none;
+    border-color: var(--accent-cyan);
+    box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.25);
+}
+
+select.input {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.9rem center;
+    background-size: 1.1rem;
+    padding-right: 2.6rem;
+}
+
+.input-code {
+    font-family: var(--font-heading);
+    font-size: 1.6rem;
+    letter-spacing: 0.5em;
+    text-align: center;
+    padding-left: calc(1rem + 0.5em);
+    font-variant-numeric: tabular-nums;
+}
+
+.message {
+    padding: 0.75rem 1rem;
+    border-radius: 12px;
+    font-size: 0.92rem;
+    background: rgba(239, 68, 68, 0.12);
+    color: #fecaca;
+}
+
+.quiet-link {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.quiet-link:hover {
+    color: var(--text-primary);
+}
+
+.spinner {
+    width: 2.5rem;
+    height: 2.5rem;
+    margin: 0 auto;
+    border: 3px solid rgba(255, 255, 255, 0.15);
+    border-top-color: var(--accent-cyan);
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ─── Meeting-Raum ─────────────────────────────────────── */
+
+.room {
+    position: relative;
+    height: 100vh;
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.room-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.7rem 1.2rem;
+    background: rgba(2, 6, 23, 0.7);
+    border-bottom: 1px solid var(--glass-border);
+}
+
+.room-id {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+}
+
+.room-code {
+    font-family: var(--font-heading);
+    font-size: 1.25rem;
+    letter-spacing: 0.2em;
+    font-variant-numeric: tabular-nums;
+}
+
+.room-time {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+
+.room-time.urgent {
+    color: var(--warning);
+}
+
+/* Nur am Handy zu sehen (style.css unten): „bis HH:MM" statt „HH:MM Uhr · noch …" */
+.time-until {
+    display: none;
+}
+
+.room-people {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+
+/* Verbindungsqualität: die Antwortzeit in Millisekunden und ein Zeichen mit vier
+   Balken. Farbe und Zahl der leuchtenden Balken zeigen dieselbe Stufe, damit die
+   Anzeige auch ohne Farbsinn lesbar ist. Die Stufen stehen in connection.js */
+.room-connection {
+    --signal: var(--text-secondary);
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.7rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--signal);
+}
+
+.room-connection[data-level='green'] {
+    --signal: var(--success);
+}
+
+.room-connection[data-level='yellow'] {
+    --signal: var(--warning);
+}
+
+.room-connection[data-level='orange'] {
+    --signal: #fb923c;
+}
+
+.room-connection[data-level='red'] {
+    --signal: #f87171;
+}
+
+.room-connection .icon {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
+.room-connection .signal-bar {
+    fill: currentColor;
+    stroke: none;
+    opacity: 0.22;
+}
+
+.room-connection[data-level='green'] .signal-bar,
+.room-connection[data-level='yellow'] .signal-bar:not(.signal-bar-4),
+.room-connection[data-level='orange'] .signal-bar:not(.signal-bar-3):not(.signal-bar-4),
+.room-connection[data-level='red'] .signal-bar-1 {
+    opacity: 1;
+}
+
+/* Unsichtbar für das Auge, lesbar für Vorlesegeräte */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.room-body {
+    position: relative;
+    display: flex;
+    min-height: 0;
+}
+
+.stage {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 1rem;
+    overflow: hidden;
+}
+
+/* Füllt die Bühne: ohne geteilten Bildschirm die Wand der Kamerabilder, mit ihm
+   das geteilte Bild oben und die Kameras darunter */
+.tiles {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0.75rem;
+    height: 100%;
+}
+
+/* Jede Reihe liegt mittig, die Reihen gemeinsam ebenfalls (align-content). Die
+   Breite einer Kachelzelle rechnet app.js aus Fenster und Teilnehmerzahl so, dass
+   die Kacheln möglichst groß werden und die Wand nie über die Bühne ragt
+   (--kachel-breite, siehe tiles.js) */
+.tile-strip {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: center;
+    gap: 0.75rem;
+    min-height: 0;
+}
+
+/* Die Zelle einer Kachel: so breit wie --kachel-breite, im Verhältnis 16:9 */
+.tile-slot {
+    flex: none;
+    width: var(--kachel-breite, 100%);
+    aspect-ratio: 16 / 9;
+}
+
+.tile {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: 18px;
+    background: var(--bg-surface);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+    transition: box-shadow 0.2s ease;
+}
+
+.tile-video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.tile.local .tile-video {
+    transform: scaleX(-1);
+}
+
+.tile-avatar {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-heading);
+    font-size: clamp(2rem, 6vw, 3.5rem);
+    font-weight: 600;
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.25), rgba(139, 92, 246, 0.25));
+}
+
+.tile.no-video .tile-video {
+    display: none;
+}
+
+.tile.no-video .tile-avatar {
+    display: flex;
+}
+
+.tile.speaking {
+    box-shadow: 0 0 0 3px var(--accent-cyan);
+}
+
+.tile-label {
+    position: absolute;
+    left: 0.6rem;
+    bottom: 0.6rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: calc(100% - 1.2rem);
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    background: rgba(2, 6, 23, 0.7);
+    backdrop-filter: blur(8px);
+    font-size: 0.85rem;
+}
+
+.tile-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tile-mic {
+    display: none;
+    line-height: 0;
+    color: var(--danger);
+}
+
+.tile.muted .tile-mic {
+    display: inline;
+}
+
+.tile-audio {
+    display: none;
+}
+
+/* Geteilter Bildschirm: Das geteilte Bild nimmt die Fläche über den Kameras ein und
+   wird so groß wie möglich, ohne sein Seitenverhältnis zu verlieren (--bildbreite und
+   --bildhoehe, siehe app.js); die Kamerabilder stehen klein im Streifen darunter */
+.tiles.has-screen {
+    grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* Die Zelle des geteilten Bilds füllt ihre Fläche und ist ein Messbehälter
+   (container-type): 100cqw und 100cqh sind ihre Breite und Höhe */
+.tile-slot-screen {
+    container-type: size;
+    grid-column: 1 / -1;
+    aspect-ratio: auto;
+}
+
+.tile-screen {
+    width: min(100cqw, calc(100cqh * var(--bildbreite, 16) / var(--bildhoehe, 9)));
+    height: min(100cqh, calc(100cqw * var(--bildhoehe, 9) / var(--bildbreite, 16)));
+}
+
+.tiles.has-screen .tile-screen .tile-video {
+    object-fit: contain;
+}
+
+.tiles.has-screen .tile-strip {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+/* Eine feste Zelle, in der die Kachel vollständig Platz hat */
+.tiles.has-screen .tile-slot:not(.tile-slot-screen) {
+    flex: none;
+    width: 14rem;
+    aspect-ratio: 16 / 9;
+}
+
+/* So breit wie der Text, höchstens so breit wie die Bühne; auf schmalem Handy
+   bricht der Text um und die Schaltfläche darunter in eine zweite Zeile */
+.banner {
+    position: absolute;
+    top: 1rem;
+    left: 1rem;
+    right: 1rem;
+    margin-inline: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem 0.8rem;
+    width: fit-content;
+    max-width: 42rem;
+    padding: 0.6rem 0.6rem 0.6rem 1.1rem;
+    border: 1px solid rgba(251, 191, 36, 0.5);
+    border-radius: 1.25rem;
+    background: rgba(2, 6, 23, 0.92);
+    box-shadow: 0 10px 30px rgba(2, 6, 23, 0.6);
+    font-size: 0.9rem;
+    text-align: center;
+}
+
+/* Der Text teilt sich die Breite mit der Schaltfläche; reicht es nicht, steht sie
+   darunter */
+.banner > span {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.banner .btn {
+    flex: none;
+}
+
+.controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    padding: 0.8rem 1rem;
+    background: rgba(2, 6, 23, 0.7);
+    border-top: 1px solid var(--glass-border);
+    overflow-x: auto;
+}
+
+.control {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.65rem 1.1rem;
+    border: 1px solid var(--glass-border);
+    border-radius: 999px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.9rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.control:hover {
+    background: var(--bg-surface-light);
+}
+
+.control.off {
+    border-color: rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+}
+
+.control.active {
+    border-color: var(--accent-cyan);
+    background: rgba(6, 182, 212, 0.16);
+    color: var(--accent-cyan);
+}
+
+.control-leave,
+.control-leave:hover {
+    border-color: var(--danger);
+    background: var(--danger);
+    color: white;
+}
+
+.control-leave .control-icon {
+    transform: rotate(135deg);
+}
+
+.controls-separator {
+    flex: none;
+    width: 1px;
+    height: 1.6rem;
+    background: var(--glass-border);
+}
+
+.badge-count {
+    position: absolute;
+    top: -0.3rem;
+    right: 0.1rem;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3rem;
+    border-radius: 999px;
+    background: var(--accent-cyan);
+    color: var(--bg-darker);
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.25rem;
+    text-align: center;
+}
+
+.chat {
+    display: flex;
+    flex-direction: column;
+    width: min(20rem, 100%);
+    border-left: 1px solid var(--glass-border);
+    background: rgba(2, 6, 23, 0.7);
+}
+
+.chat-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.8rem 0.8rem 0.8rem 1rem;
+}
+
+.chat-messages {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.5rem 1rem 1rem;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.chat-message {
+    max-width: 88%;
+    padding: 0.45rem 0.8rem;
+    border-radius: 14px;
+    background: var(--bg-surface);
+}
+
+.chat-message.own {
+    align-self: flex-end;
+    background: rgba(6, 182, 212, 0.22);
+}
+
+.chat-message p {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.chat-sender {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.chat-form {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border-top: 1px solid var(--glass-border);
+}
+
+.chat-form .input {
+    flex: 1;
+    min-width: 0;
+}
+
+.dialog {
+    width: min(22rem, calc(100% - 2rem));
+    padding: 1.5rem;
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    background: var(--bg-dark);
+    color: var(--text-primary);
+}
+
+.dialog::backdrop {
+    background: rgba(2, 6, 23, 0.75);
+}
+
+.dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 1rem;
+}
+
+.dialog .field {
+    margin-bottom: 0.9rem;
+}
+
+.dialog .field:last-child {
+    margin-bottom: 0;
+}
+
+/* ─── Hintergrund-Auswahl ─────────────────────────────── */
+
+.dialog-hintergrund {
+    width: min(30rem, calc(100% - 2rem));
+}
+
+.dialog-hinweis {
+    margin: -0.3rem 0 1rem;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+/* Hinweis oder Fehlermeldung direkt unter der Auswahl */
+.hintergrund-grid + .dialog-hinweis,
+.hintergrund-grid + [hidden] + .message {
+    margin-top: 1rem;
+    margin-bottom: 0;
+}
+
+.hintergrund-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.9rem 0.6rem;
+}
+
+.hintergrund-wahl {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+
+.hintergrund-vorschau {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border: 2px solid var(--glass-border);
+    border-radius: 0.75rem;
+    background: var(--bg-surface);
+    font-size: 1.2rem;
+    transition: var(--transition);
+}
+
+.hintergrund-vorschau img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Die Vorschau des Weichzeichners zeigt das erste Bild unscharf */
+.hintergrund-vorschau.weichzeichner img {
+    transform: scale(1.15);
+    filter: blur(5px);
+}
+
+.hintergrund-wahl:hover .hintergrund-vorschau,
+.hintergrund-wahl:focus-visible .hintergrund-vorschau {
+    border-color: var(--text-secondary);
+}
+
+.hintergrund-wahl[aria-checked="true"] {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.hintergrund-wahl[aria-checked="true"] .hintergrund-vorschau {
+    border-color: var(--accent-cyan);
+    box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.22);
+}
+
+.overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(2, 6, 23, 0.82);
+    backdrop-filter: blur(6px);
+}
+
+.overlay-card {
+    text-align: center;
+    max-width: 22rem;
+}
+
+.overlay-card h2 {
+    font-size: 1.35rem;
+}
+
+#overlay-text {
+    color: var(--text-secondary);
+}
+
+.overlay-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+/* ─── Verwaltung ───────────────────────────────────────── */
+
+.admin {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-height: 100vh;
+    min-height: 100dvh;
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 1.5rem;
+}
+
+.admin-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.admin-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+}
+
+/* Karten nicht breiter als ihre Spalte: auf dem Handy scrollt sonst die ganze Seite,
+   und die Tabelle scrollt stattdessen in der Karte */
+.admin-grid > * {
+    min-width: 0;
+}
+
+.admin-grid .card {
+    max-width: none;
+}
+
+form#create-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.result {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1.25rem;
+    border: 1px solid rgba(6, 182, 212, 0.3);
+    border-radius: 18px;
+    background: rgba(6, 182, 212, 0.08);
+}
+
+.result .eyebrow {
+    letter-spacing: 0.04em;
+    text-transform: none;
+}
+
+.result-code {
+    font-family: var(--font-heading);
+    font-size: 2.6rem;
+    letter-spacing: 0.25em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.result-link {
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+}
+
+.result .btn {
+    align-self: flex-start;
+}
+
+.table-wrap {
+    overflow-x: auto;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+}
+
+/* Seitlich enger Abstand: so bleibt die Zeitangabe auch neben breiten „beendet"-Schildern in einer Zeile */
+.table th {
+    padding: 0.5rem 0.6rem;
+    border-bottom: 1px solid var(--glass-border);
+    color: var(--text-secondary);
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.table td {
+    padding: 0.7rem 0.6rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    vertical-align: middle;
+}
+
+.table td strong {
+    display: block;
+}
+
+/* Die Meeting-Zahl und daneben das Symbol, das den Link kopiert. Nur das Symbol: mit
+   Aufschrift würde die Spalte der Schaltflächen zu breit und „Beenden" verschwände */
+.row-code {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.btn.row-copy {
+    width: 1.9rem;
+    height: 1.9rem;
+    padding: 0;
+    border-radius: 50%;
+}
+
+.btn.row-copy .icon {
+    width: 1rem;
+    height: 1rem;
+}
+
+.table-secondary {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.code {
+    letter-spacing: 0.18em;
+    font-variant-numeric: tabular-nums;
+}
+
+.badge {
+    display: inline-block;
+    padding: 0.15rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.badge-active {
+    background: rgba(52, 211, 153, 0.16);
+    color: var(--success);
+}
+
+.badge-scheduled {
+    background: rgba(251, 191, 36, 0.16);
+    color: var(--warning);
+}
+
+.badge-ended {
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text-secondary);
+}
+
+.empty {
+    padding: 0.5rem 0;
+    color: var(--text-secondary);
+}
+
+/* ─── Kleine Bildschirme ───────────────────────────────── */
+
+@media (max-width: 900px) {
+    .admin-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* Für den Daumen: die Schaltflächen einer Zeile mindestens 44 px hoch, das
+       Kopier-Symbol auch breit */
+    .table .btn {
+        min-height: 2.75rem;
+    }
+
+    .btn.row-copy {
+        width: 2.75rem;
+    }
+}
+
+/* Die Karte der Liste ist ein Messbehälter. Passt die Tabelle nicht hinein (Handy, halb
+   breites Fenster), wird jedes Meeting zum Block: Als Tabelle müsste die Karte seitlich
+   scrollen, und die Schaltfläche „Beenden" läge außerhalb des Bilds */
+.admin-list {
+    container-type: inline-size;
+}
+
+@container (max-width: 42.5rem) {
+    .table,
+    .table tbody {
+        display: block;
+    }
+
+    .table thead {
+        display: none;
+    }
+
+    .table tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            'titel aktion'
+            'zeit zeit'
+            'status teilnehmer';
+        align-items: center;
+        gap: 0.5rem 0.75rem;
+        padding: 0.9rem 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .table tbody tr:first-child {
+        padding-top: 0;
+    }
+
+    .table tbody tr:last-child {
+        padding-bottom: 0;
+        border-bottom: none;
+    }
+
+    .table td {
+        padding: 0;
+        border-bottom: none;
+    }
+
+    .table td:nth-child(1) {
+        grid-area: titel;
+    }
+
+    .table td:nth-child(2) {
+        grid-area: zeit;
+    }
+
+    .table td:nth-child(3) {
+        grid-area: status;
+    }
+
+    .table td:nth-child(4) {
+        grid-area: teilnehmer;
+        justify-self: end;
+    }
+
+    .table td:nth-child(5) {
+        grid-area: aktion;
+    }
+}
+
+@media (max-width: 720px) {
+    .chat {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 10;
+        /* Die ganze Breite: daneben blieb sonst ein Streifen der Kamerabilder stehen */
+        width: 100%;
+        background: rgba(2, 6, 23, 0.96);
+    }
+
+    /* Eng in der Kopfzeile: das Wort „Meeting" und die Uhrzeit mit Restzeit weichen,
+       übrig bleibt „bis HH:MM". Daraufzeigen und Vorlesegeräte nennen das Ende weiter */
+    .room-header {
+        gap: 0.6rem;
+        padding-inline: 0.8rem;
+    }
+
+    .room-id .eyebrow,
+    .time-clock,
+    .time-left {
+        display: none;
+    }
+
+    .time-until {
+        display: inline;
+    }
+}
+
+@media (max-width: 1080px) {
+    /* Enger Platz: kleinere Abstände und keine Trennstriche */
+    .controls {
+        gap: 0.4rem;
+    }
+
+    .control {
+        padding: 0.6rem 0.9rem;
+    }
+
+    .controls-separator {
+        display: none;
+    }
+}
+
+@media (max-width: 960px) {
+    /* Nur Symbole: mit den Namen ist die Leiste etwa 1000 Pixel breit. Die Namen
+       bleiben ausgeblendet statt gelöscht, Vorlesegeräte nennen sie weiter */
+    .control {
+        padding: 0.6rem;
+    }
+
+    .control-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 560px) {
+    .card {
+        padding: 1.5rem;
+    }
+
+    /* Sehr kleine Fenster: auch die Kameras unter einem geteilten Bild bleiben klein */
+    .tiles.has-screen .tile-slot:not(.tile-slot-screen) {
+        width: 6rem;
+    }
+
+    /* Ab drei Bildern: kleinere Namensschilder, sie passen sonst nicht auf die Kachel.
+       Die Kachelwand merkt sich die Zahl in data-count (siehe app.js) */
+    .tiles:not([data-count='0']):not([data-count='1']):not([data-count='2']) .tile-label {
+        bottom: 0.4rem;
+        left: 0.4rem;
+        padding: 0.15rem 0.55rem;
+        font-size: 0.75rem;
+    }
+}
+
+@media (max-width: 1100px) and (min-height: 541px) {
+    /* Schmal und hoch (Handy hochkant, Tablet hochkant): Das geteilte Bild steht
+       mittig, die Kameras als kleine Bilder direkt darunter. Die Kachelwand ist hier
+       selbst der Messbehälter: das Bild nimmt höchstens 60 % ihrer Höhe, ein
+       hochkantes Bild bleibt so vollständig und lässt den Kameras ihren Platz */
+    .tiles.has-screen {
+        grid-template-rows: minmax(0, auto) auto;
+        align-content: center;
+        container-type: size;
+    }
+
+    .tile-slot-screen {
+        justify-self: center;
+        width: min(100cqw, calc(60cqh * var(--bildbreite, 16) / var(--bildhoehe, 9)));
+        aspect-ratio: var(--bildbreite, 16) / var(--bildhoehe, 9);
+    }
+
+    .tiles.has-screen .tile-slot:not(.tile-slot-screen) {
+        width: 9rem;
+    }
+
+    .tiles.has-screen .tile-label {
+        bottom: 0.4rem;
+        left: 0.4rem;
+        padding: 0.15rem 0.55rem;
+        font-size: 0.75rem;
+    }
+}
+
+@media (min-width: 561px) and (max-height: 540px) {
+    /* Flach quer (Handy quer) mit geteiltem Bild: Bild links, die Kameras rechts
+       daneben in einem Raster. Breite der Bilder und Zahl der Spalten rechnet app.js
+       (fitStrip in tiles.js) und setzt sie als --vorschau-breite und --vorschau-spalten:
+       so bleiben die Kamerabilder bei jeder Zahl von Personen vollständig in der Höhe */
+    .tiles.has-screen {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: minmax(0, 1fr);
+    }
+
+    .tile-slot-screen {
+        grid-column: 1;
+    }
+
+    .tiles.has-screen .tile-strip {
+        display: grid;
+        grid-template-columns: repeat(var(--vorschau-spalten, 1), auto);
+        grid-auto-rows: auto;
+        gap: 0.375rem;
+        align-content: center;
+        justify-content: end;
+    }
+
+    .tiles.has-screen .tile-slot:not(.tile-slot-screen) {
+        width: var(--vorschau-breite, 8rem);
+    }
+
+    .tile-label {
+        bottom: 0.4rem;
+        left: 0.4rem;
+        padding: 0.15rem 0.55rem;
+        font-size: 0.75rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner {
+        animation: none;
+    }
+
+    .btn,
+    .control,
+    .tile {
+        transition: none;
+    }
+}
+
+@media (max-height: 540px) {
+    /* Flach (Handy quer, oder die Bildschirmtastatur ist offen): die Karten von
+       Einstieg und Anmeldung sind sonst höher als das Fenster, und die Schaltfläche
+       läge außerhalb des Bilds. Hier bleiben sie oben und werden enger; ist das Fenster
+       noch kleiner, lässt sich die Seite nach unten blättern, ohne dass oben etwas
+       abgeschnitten wird */
+    .screen.center {
+        justify-content: flex-start;
+        gap: 0.75rem;
+        padding: 0.75rem;
+    }
+
+    .card {
+        gap: 0.6rem;
+        padding: 1rem 1.25rem;
+    }
+
+    /* Die kleine Überschrift über dem Titel ist Zier; sie weicht, damit auch mit
+       Hinweis (falsche Zahl, noch nicht begonnen) die Schaltfläche im Bild bleibt */
+    .screen.center .eyebrow {
+        display: none;
+    }
+
+    .screen.center .message {
+        padding: 0.5rem 0.8rem;
+        font-size: 0.85rem;
+    }
+
+    h1 {
+        font-size: 1.4rem;
+    }
+
+    .lead {
+        font-size: 0.9rem;
+    }
+
+    .input {
+        padding: 0.55rem 0.9rem;
+    }
+
+    .input-code {
+        font-size: 1.3rem;
+    }
+}
