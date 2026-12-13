@@ -1098,8 +1098,8 @@ Ohne `--no-git-tag-version` würde npm zusätzlich ein Tag und einen Commit anle
 
 - Die Verwaltung holt die Angabe vom Lebenszeichen des Servers (`/api/health`); die Zeile
   füllt sich einen Augenblick nach dem Öffnen der Seite.
-- Die Zustandsprüfung von Docker fragt dieselbe Adresse alle 30 Sekunden ab und wertet
-  nur aus, ob eine Antwort ankommt.
+- Die Zustandsprüfung von Docker fragt dieselbe Adresse alle 30 Sekunden ab und sieht nur
+  nach, ob die Antwort in Ordnung ist. Version und Stand liest sie nicht.
 - Steht nur die Nummer, ohne Stand, läuft das Programm aus dem Arbeitsordner und nicht aus
   einem geschnürten Paket – lokal also. Dort bleibt `build.json` unausgefüllt, das ist
   normal.
@@ -1107,8 +1107,8 @@ Ohne `--no-git-tag-version` würde npm zusätzlich ein Tag und einen Commit anle
   abfragen. Mehr sagt das Lebenszeichen nicht.
 - Ein Commit, der nur Anleitung oder Tests ändert, muss nicht eingespielt werden: Das
   laufende Programm bleibt dasselbe. Der Stand in der Verwaltung liegt dann hinter dem
-  letzten Commit auf GitHub zurück, bis zum nächsten Einsatz. Im Zweifel dort
-  nachsehen: `git show --stat 1a2b3c4..<neuer Stand>` listet, was dazwischen liegt.
+  letzten Commit auf GitHub zurück, bis zum nächsten Einsatz. Im Zweifel nachsehen:
+  `git log --oneline 1a2b3c4..main` listet die Commits, die dazwischen liegen.
 
 **Einen Stand zuordnen:** Die Nummer aus der Verwaltung oder aus `build` sucht man sich
 lokal im `git log` heraus: `git log --oneline -1 1a2b3c4` nennt den Commit mit seiner
