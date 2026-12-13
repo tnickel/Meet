@@ -281,7 +281,7 @@ dass die Seite noch lädt. Name und Zahl kann man schon eintippen; wird die Scha
 nach längerem Warten nicht frei, die Seite einmal neu laden. Früher lud jeder Klick vorher
 die Seite neu. Auf einer sehr langsamen Leitung – am 13.12.2026 über ein VPN mit 2 bis
 4 KB in der Sekunde – begann der Download damit jedes Mal von vorn, und niemand kam
-hinein. nginx liefert die Programmdatei außerdem gepackt aus (654 KB werden zu 178 KB).
+hinein. nginx liefert die Programmdatei außerdem gepackt aus (654 KB werden zu rund 180 KB).
 
 Wer die Freigabe ablehnt, kommt trotzdem ins Meeting, nur ohne Bild und Ton, und sieht
 oben einen Hinweis mit „Erneut versuchen". Nach der Freigabe im Browser (Schloss-Symbol
@@ -792,7 +792,7 @@ Die Datei bringt zwei Dinge mit, die für Meet anders sind als die Vorgabe des S
   lesen. Wie die anderen wird sie nach 14 Tagen überschrieben.
 - **Gepackte Auslieferung** von Seiten, Stylesheet, Schnittstelle und Programmdatei. Die
   Vorgabe des Servers packt nur HTML. Die Programmdatei der Einstiegsseite hat 654 KB,
-  gepackt 178 KB.
+  gepackt rund 180 KB (am Server am 13.12.2026 gemessen: 180463 Bytes).
 
 Meldet `nginx -t` einen Fehler, nginx hängt sonst auch beim nächsten Neuladen durch ein
 anderes Projekt daran. Die Übergangs-Seite zurückholen und die Begrenzungen entfernen,
@@ -823,7 +823,7 @@ dass Meet antwortet.
 | `docker compose ps` | `livekit` und `app` stehen auf „Up", `app` auf „(healthy)" |
 | `docker compose logs --tail=50 livekit`, danach `docker compose logs --tail=50 app` | keine Zeile von Meet mit `FEHLER` in den ersten Spalten; die letzte `INFO`-Zeile lautet „Meet läuft auf …" |
 | `curl -s https://meet.tnickel-ki.de/api/health` | `{"ok":true}` |
-| `curl -s -o /dev/null -w '%{size_download} Bytes, %{http_code}\n' -H 'Accept-Encoding: gzip' https://meet.tnickel-ki.de/js/app.bundle.js` | unter 200000 Bytes und `200`: Die Programmdatei kommt gepackt an (ungepackt sind es 653997 Bytes) |
+| `curl -s -o /dev/null -w '%{size_download} Bytes, %{http_code}\n' -H 'Accept-Encoding: gzip' https://meet.tnickel-ki.de/js/app.bundle.js` | am 13.12.2026 `180463 Bytes, 200`: Die Programmdatei kommt gepackt an (ungepackt sind es 653997 Bytes; beides ändert sich mit jeder Änderung am Quelltext, entscheidend ist der Unterschied) |
 | In der Verwaltung angemeldet haben, danach `grep -c meet_session /var/log/nginx/meet_access.log` und `grep -c 'access_token=' /var/log/nginx/meet_access.log` | beides `0`: Das Zugriffsprotokoll von Meet enthält weder das Anmelde-Cookie noch Zugangstoken |
 | `https://meet.tnickel-ki.de/admin` im Browser | die Anmeldung erscheint, anmelden klappt |
 | Meeting anlegen, in einem zweiten Fenster beitreten | das eigene Bild ist zu sehen, im ersten Fenster das des anderen |
@@ -1077,7 +1077,7 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | „Dieses Meeting ist beendet." | Zeitraum um oder in der Verwaltung beendet. Neues Meeting anlegen |
 | „Dieses Meeting ist voll" | 5 Personen sind drin. Es muss erst jemand verlassen |
 | „Zu viele Versuche. Bitte kurz warten." | Begrenzung der Beitrittsversuche, siehe [Regeln und Grenzen](#regeln-und-grenzen). Eine Minute warten |
-| „Teilnehmen" bleibt grau, darunter steht „Das Programm der Seite wird noch geladen" | die Programmdatei (654 KB, gepackt 178 KB) ist noch nicht ganz da. Bei sehr langsamer Leitung – am 13.12.2026 über ein VPN mit 2 bis 4 KB in der Sekunde – dauert das über eine Minute; Warten hilft, Klicken vorher nicht. Wird die Schaltfläche nach zwei Minuten nicht frei: Seite neu laden oder das VPN abschalten. Im Zugriffsprotokoll von nginx (`meet_access.log`) zeigt sich so eine Leitung als Folge von Zeilen mit `206` bei `/js/app.bundle.js` |
+| „Teilnehmen" bleibt grau, darunter steht „Das Programm der Seite wird noch geladen" | die Programmdatei (654 KB, gepackt rund 180 KB) ist noch nicht ganz da. Bei sehr langsamer Leitung – am 13.12.2026 über ein VPN mit 2 bis 4 KB in der Sekunde – dauert das über eine Minute; Warten hilft, Klicken vorher nicht. Wird die Schaltfläche nach zwei Minuten nicht frei: Seite neu laden oder das VPN abschalten. Im Zugriffsprotokoll von nginx (`meet_access.log`) zeigt sich so eine Leitung als Folge von Zeilen mit `206` bei `/js/app.bundle.js` |
 | Auf der Einstiegsseite fehlt der Punkt mit dem Zustand des Meetings | harmlos, der Beitritt leidet nicht darunter. Entweder fragte diese Adresse in der letzten Minute nach mehr als sechs verschiedenen Zahlen (etwa nach vielen Vertippern oder hinter einem Router, hinter dem viele Teilnehmer sitzen) – dann steht `Zustandsabfrage ausgebremst` im Protokoll von `app` – oder der Server antwortete gerade nicht. Die Seite fragt von selbst weiter, meist ist der Punkt nach einer Minute wieder da |
 | Anmeldung: „Zu viele Fehlversuche. Bitte … warten" | von dieser Adresse dreimal oder öfter falsch angemeldet. Die Schaltfläche zeigt, wie lange; die Wartezeit endet von selbst |
 | Anmeldung: „…pausiert für alle" | jemand rät aus mindestens drei Adressen zugleich (10 Fehler in einer Viertelstunde). Die Pause endet nach höchstens 15 Minuten; laufende Meetings sind nicht betroffen. Die Adressen stehen im Protokoll von `app` („Anmeldung pausiert für alle") |
@@ -1285,7 +1285,7 @@ und Ton in unsichtbaren Chrome-Fenstern.
   Druck auf Enter lädt nicht neu, das Getippte bleibt, und nach dem Laden klappt der
   Beitritt. Der echte Fall vom 13.12.2026 – ein VPN mit 2 bis 4 KB in der Sekunde, das
   jede Übertragung nach 60 Sekunden abbrach – ist danach nicht noch einmal ausprobiert
-  worden. Mit der gepackten Programmdatei (178 KB statt 654 KB) dauert das Laden auf so
+  worden. Mit der gepackten Programmdatei (rund 180 KB statt 654 KB) dauert das Laden auf so
   einer Leitung 45 bis 80 Sekunden. Ob Ton und Bild über so ein VPN durchkommen, ist
   offen: Bis dahin kam niemand so weit.
 - **Echte Kameras, Mikrofone und Headsets.** Im Test ist der Ton stumm und das Bild

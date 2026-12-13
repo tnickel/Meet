@@ -26,7 +26,7 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
   Meeting. Er wechselt von selbst auf grün, sobald das Meeting beginnt
 - Auf langsamer Leitung bleibt „Teilnehmen" gesperrt und zeigt, dass die Seite noch
   lädt: Ein Klick vorher lud die Seite neu und begann den Download von vorn. nginx
-  liefert die Programmdatei gepackt aus (654 KB als 178 KB)
+  liefert die Programmdatei gepackt aus (654 KB als rund 180 KB)
 - Höchstens 5 Personen pro Meeting, von LiveKit serverseitig durchgesetzt
 - Mikrofon, Kamera, Bildschirm teilen (mit Ton des geteilten Tabs, Vollbild des
   geteilten Bilds), Text-Chat, Geräteauswahl mit Anzeige, ob das Mikrofon etwas
