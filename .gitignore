@@ -14,3 +14,4 @@ data/
 
 # WebAssembly der Hintergrund-Erkennung: wird beim Bündeln aus den Abhängigkeiten kopiert
 public/hintergrund/wasm/
+public/hintergrund/ort/

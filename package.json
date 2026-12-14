@@ -1,6 +1,6 @@
 {
     "name": "meet",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Videomeetings im Browser mit 6-stelliger Meeting-Zahl",
     "main": "server/index.js",
     "private": true,
@@ -27,6 +27,7 @@
         "@livekit/track-processors": "^0.9.0",
         "@mediapipe/tasks-vision": "^0.10.14",
         "esbuild": "^0.28.2",
-        "livekit-client": "^2.26.3"
+        "livekit-client": "^2.26.3",
+        "onnxruntime-web": "1.22.0"
     }
 }

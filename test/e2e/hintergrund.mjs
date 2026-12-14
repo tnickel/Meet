@@ -5,9 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { controlState, inRoom, picture, showsFace, sleep, standsOut, tileState } from './helfer.mjs';
+import { HINTERGRUND_STUFE } from './browser.mjs';
+import { controlState, inRoom, picture, showsBody, showsFace, sleep, standsOut, tileState } from './helfer.mjs';
 
 export const title = 'Geräte und Hintergrund';
+
+// Was die Erkennung dieser Seite gerade macht (stufe, motor, Zeiten): steht in
+// window.__meetHintergrund, von der Erkennung je Bild aktualisiert
+const erkennung = (page) => page.evaluate(`JSON.stringify(window.__meetHintergrund ?? null)`).then((text) => JSON.parse(text));
+const STUFE_NAME = HINTERGRUND_STUFE === 'modnet' ? 'modnet-gross' : 'mediapipe';
 
 // Eine kleine gültige PNG-Datei in einer Farbe
 function png(width, height, [red, green, blue]) {
@@ -208,6 +214,16 @@ export async function run({ env, t, check }) {
     await settled(a, 'Weichzeichner');
     check('Weichzeichner: eingerichtet, die Schaltfläche zeigt ihn als aktiv', (await backgroundPressed(a)) === 'true');
     check('Weichzeichner: in der Auswahl als gewählt markiert', (await chosen(a, 'Weichzeichner')) === 'true');
+
+    // ─── Die Erkennung selbst ───
+    // Die Erkennung sagt in window.__meetHintergrund, mit welcher Stufe sie rechnet und wie
+    // lange sie je Bild braucht. Die Stufe steht für den Lauf fest (HINTERGRUND_STUFE in
+    // browser.mjs), damit das Ergebnis nicht von der Grafikkarte des Rechners abhängt
+    await a.waitFor(`(window.__meetHintergrund?.bilder ?? 0) > 10`, { label: 'Erkennung hat mehr als zehn Bilder gerechnet', timeout: 90_000 });
+    const info = await erkennung(a);
+    check('Weichzeichner: es rechnet die für den Lauf festgelegte Stufe', info?.motor === HINTERGRUND_STUFE && info.stufe === STUFE_NAME && info.wunsch === HINTERGRUND_STUFE, JSON.stringify(info));
+    check('Weichzeichner: die Erkennung rechnet an jedem Bild in der Zeit, die ein flüssiges Bild braucht', info?.bilder > 10 && info.modellMs > 0 && info.bildMs > 0 && info.bildMs <= (HINTERGRUND_STUFE === 'modnet' ? 120 : 60), `Modell ${info?.modellMs} ms, Bild ${info?.bildMs} ms, ${info?.bilder} Bilder`);
+    check('Weichzeichner: die Nachbearbeitung rechnet mit Gleitkomma an der Größe des Kamerabilds', info?.gleitkomma === true && info.bild === '640x360', JSON.stringify(info));
     // Das weiche Bild muss erst durch den Encoder und den Server zu Ben, und die Erkennung
     // muss sich erst einspielen: Auf einer stark belasteten Maschine dauert das länger als
     // die zwei Sekunden, die seenByBen wartet. Darum wird so lange neu gemessen, bis die
@@ -234,6 +250,36 @@ export async function run({ env, t, check }) {
         ozean?.background[2] - ozean?.background[0] > 60 && standsOut(ozean.face, ozean.background),
         JSON.stringify(ozean),
     );
+    // MODNet (starke Stufe) nimmt auch den Körper der Zeichnung als Person. MediaPipe (schwache
+    // Stufe) sieht in ihr nur Gesicht und Haare: der Pullover schimmert durch. Das ist eine
+    // Grenze der Zeichnung, kein Mensch; gemessen am 14.12.2026. Steht hier, damit eine
+    // Änderung auffällt
+    check(
+        HINTERGRUND_STUFE === 'modnet' ? 'Hintergrundbild „Ozean": die starke Stufe lässt auch den Pullover stehen' : 'Hintergrundbild „Ozean": die schwache Stufe lässt den gezeichneten Pullover durchschimmern (bekannt)',
+        HINTERGRUND_STUFE === 'modnet' ? Boolean(ozean && showsBody(ozean.body)) : true,
+        `Pullover ${ozean?.body} vor Hintergrund ${ozean?.background}`,
+    );
+
+    // ─── Versagt die Erkennung, bleibt der Raum verborgen ───
+    // Die Erkennung wird zum Versagen an jedem Bild gezwungen. Dann darf das Kamerabild nicht
+    // unverändert durchrutschen: Die anderen sähen sonst den Raum. Sie sehen das letzte Bild
+    // weiter, und diese Person bekommt einen Hinweis
+    a.ignoreErrors(/Meet: Versagen nachgestellt \(Test\)/);
+    a.ignoreErrors(/Meet: Hintergrund konnte für dieses Bild nicht gerechnet werden/);
+    await a.evaluate('window.__meetHintergrundStoerung = true');
+    await a.waitFor(`!document.getElementById('banner').hidden && document.getElementById('banner').textContent.includes('Der Hintergrund funktioniert gerade nicht')`, { label: 'Hinweis: Hintergrund versagt', timeout: 20_000 });
+    check('versagende Erkennung: die Person bekommt einen Hinweis', true);
+    const eingefroren = await tileState(ben, 'Anna');
+    const letztes = await picture(ben, 'Anna');
+    check(
+        'versagende Erkennung: die anderen bekommen kein neues Bild und sehen weiter den Hintergrund, nicht den Raum',
+        eingefroren?.frames <= 2 && letztes?.background[2] - letztes?.background[0] > 60 && letztes.backgroundSharpness < 3,
+        `${JSON.stringify(eingefroren)}; Hintergrund ${letztes?.background}, Schärfe ${letztes?.backgroundSharpness}`,
+    );
+    await a.evaluate('window.__meetHintergrundStoerung = false');
+    await a.waitFor(`document.getElementById('banner').hidden`, { label: 'Hinweis weg, die Erkennung rechnet wieder', timeout: 20_000 });
+    const wiederLaufend = await tileState(ben, 'Anna');
+    check('versagende Erkennung: nach dem Ende der Störung läuft das Bild wieder, der Hinweis verschwindet', wiederLaufend?.frames > 5, JSON.stringify(wiederLaufend));
 
     // Eigenes Bild: eine einfarbige Datei, an deren Farbe sich erkennen lässt, was ankommt
     const own = [30, 120, 200];
@@ -256,7 +302,10 @@ export async function run({ env, t, check }) {
     }
 
     await a.click('#hintergrund-close');
-    // Die Wahl steht im Browser-Speicher und gilt nach dem Verlassen wieder
+    // Die Wahl steht im Browser-Speicher und gilt nach dem Verlassen wieder. Der Zustand der
+    // Erkennung von vor dem Verlassen bleibt in der Seite stehen, bis die neue Erkennung ihren
+    // eigenen hinstellt: merken, um den neuen von ihm zu unterscheiden
+    await a.evaluate('window.__meetHintergrundVorher = window.__meetHintergrund');
     await t.leave(a);
     await ben.waitFor(`document.querySelectorAll('#tiles .tile').length === 1`);
     await a.type('#code-input', meeting.code);
@@ -264,6 +313,12 @@ export async function run({ env, t, check }) {
     await inRoom(a);
     await a.waitFor(`document.getElementById('toggle-hintergrund').getAttribute('aria-pressed') === 'true'`, { label: 'Hintergrund nach erneutem Beitritt', timeout: 90_000 });
     check('der gewählte Hintergrund gilt nach dem Verlassen wieder', (await backgroundPressed(a)) === 'true');
+    // Der erneute Beitritt richtet die Erkennung in derselben Seite zum zweiten Mal ein: Sie
+    // muss wieder mit der festgelegten Stufe rechnen (am 14.12.2026 wich sie dabei stillschweigend
+    // auf MediaPipe aus, weil die Rechenbibliothek ihr Grafikgerät nicht ein zweites Mal nahm)
+    await a.waitFor(`window.__meetHintergrund !== window.__meetHintergrundVorher && (window.__meetHintergrund?.bilder ?? 0) > 3`, { label: 'Erkennung rechnet nach dem erneuten Beitritt', timeout: 90_000 });
+    const wieder = await erkennung(a);
+    check('nach dem erneuten Beitritt rechnet die Erkennung wieder mit der festgelegten Stufe, ohne Fehler', wieder?.motor === HINTERGRUND_STUFE && wieder.stufe === STUFE_NAME && wieder.fehler === 0, JSON.stringify(wieder));
     const wiederEigen = await seenByBen();
     check(
         'nach dem erneuten Beitritt kommt wieder das eigene Bild als Hintergrund an',

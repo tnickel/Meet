@@ -19,12 +19,21 @@ import { Browser, sleep } from './browser.mjs';
 //   gesehen, als eine Seite wenige Hundertstelsekunden nach dem erneuten Beitritt neu
 //   geladen wurde; die Meldung lief vor dem Beitritt der neuen Sitzung. Gezielt
 //   nachgestellt (50 Durchgänge) trat sie nicht auf.
+//
+// Eine Meldung der Hintergrund-Erkennung, die ebenfalls keinen Fehler bedeutet (14.12.2026):
+// - MediaPipe meldet den Start seines Rechenwerks auf dem Prozessor über console.error, ein
+//   Hinweis ohne Störung. Seit die Erkennung das Rechenwerk des Prozessors nutzt.
+// Dasselbe von ONNX Runtime (nur auf der starken Stufe, beim Anlegen der Rechensitzung): zwei
+// Warnungen mit der Kennung „W:onnxruntime", dass Formrechnungen auf dem Prozessor laufen. Für
+// das Modell MODNet ist das die Regel; die eingestellte Stufe der Bibliothek ändert daran nichts
 export const HARMLESS = [
     /Cancelled publication by calling unpublish/,
     /^missing track resolver for [\w-]+( Object)?$/,
     /^DataChannel error on (lossy|reliable): /,
     /^publisher data channel '[^']+' closed unexpectedly/,
     /^Tried to add a track for a participant, that's not present\. Sid: PA_\w+( Object)?$/,
+    /^INFO: Created TensorFlow Lite XNNPACK delegate/,
+    /\[W:onnxruntime:/,
 ];
 
 export function createChecks() {
@@ -238,22 +247,28 @@ export function picture(page, name) {
                     }
                 }
             }
-            // Das Gesicht der gezeichneten Person: zwischen den Augen, über dem Mund
-            const face = [0, 0, 0];
-            let countedFace = 0;
-            for (let y = 62; y < 82; y += 1) {
-                for (let x = 150; x < 170; x += 1) {
-                    const i = (y * 320 + x) * 4;
-                    face[0] += data[i];
-                    face[1] += data[i + 1];
-                    face[2] += data[i + 2];
-                    countedFace += 1;
+            // Das Gesicht der gezeichneten Person: zwischen den Augen, über dem Mund. Und der
+            // Pullover darunter: die starke Erkennung (MODNet) nimmt ihn als Person, die schwache
+            // (MediaPipe) sieht in der Zeichnung nur Gesicht und Haare
+            const box = (left, top) => {
+                const farbe = [0, 0, 0];
+                let zaehler = 0;
+                for (let y = top; y < top + 20; y += 1) {
+                    for (let x = left; x < left + 20; x += 1) {
+                        const i = (y * 320 + x) * 4;
+                        farbe[0] += data[i];
+                        farbe[1] += data[i + 1];
+                        farbe[2] += data[i + 2];
+                        zaehler += 1;
+                    }
                 }
-            }
+                return farbe.map((value) => value / zaehler);
+            };
             samples.push({
                 backgroundSharpness: jump / counted,
                 background: sum.map((value) => value / pixels),
-                face: face.map((value) => value / countedFace),
+                face: box(150, 62),
+                body: box(150, 150),
             });
         }
         const average = (pick) => samples.reduce((total, sample) => total + pick(sample), 0) / samples.length;
@@ -261,6 +276,7 @@ export function picture(page, name) {
             backgroundSharpness: Math.round(average((sample) => sample.backgroundSharpness) * 100) / 100,
             background: [0, 1, 2].map((channel) => Math.round(average((sample) => sample.background[channel]))),
             face: [0, 1, 2].map((channel) => Math.round(average((sample) => sample.face[channel]))),
+            body: [0, 1, 2].map((channel) => Math.round(average((sample) => sample.body[channel]))),
             width: video.videoWidth,
             height: video.videoHeight,
         };
@@ -270,6 +286,10 @@ export function picture(page, name) {
 // Zeigt das Gesicht noch Hautton? Die gezeichnete Person trägt #d7a184 (rot deutlich vor
 // blau). Vor dem eigenen Kamerabild und vor dem Weichzeichner bleibt die Figur so
 export const showsFace = ([red, , blue]) => red - blue > 40 && red > 140;
+
+// Ist der Pullover noch da? Er trägt #2f4f8f (blau deutlich vor rot). Vor einem Hintergrundbild
+// bleibt diese Farbe nur, wo die Erkennung den Körper als Person stehen lässt
+export const showsBody = ([red, , blue]) => blue - red > 40;
 
 // Hebt sich das Gesicht noch vom Hintergrund ab? Vor einem Hintergrundbild lässt die
 // Erkennung eine gezeichnete Figur halb durchscheinen; ersetzt sie die Person ganz, bliebe

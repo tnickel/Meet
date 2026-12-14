@@ -11,8 +11,10 @@ import { connectErrorMessage, joinErrorMessage, meetingStatusText } from './mess
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from './rejoin.js';
 import { deviceOptions } from './devices.js';
 import {
+    AUSFALL_EVENT,
     BLUR,
     CATALOG_URL,
+    ERHOLT_EVENT,
     OFF,
     OWN_IMAGE_ID,
     createBackgroundManager,
@@ -1101,13 +1103,23 @@ const hintergrund = createBackgroundManager({
     storage: safeStorage(),
     notify: {
         busy: (busy) => {
-            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : 'Erkennung wird geladen, einmalig etwa 10 MB…') : null);
-            if (busy) showHintergrundError(null);
+            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : 'Erkennung wird geladen, einmalig 11 bis 49 MB…') : null);
+            if (busy) {
+                showHintergrundError(null);
+                // Eine neue Wahl richtet die Erkennung neu: ein Hinweis auf ihren Ausfall hat sich erledigt
+                hideBanner(BANNER_HINTERGRUND);
+            }
         },
         error: (text) => (hintergrundDialog.open ? showHintergrundError(text) : showBanner(text)),
         failure: (error) => console.error('Hintergrund:', error),
     },
 });
+
+// Versagt die Erkennung an jedem Bild (etwa die Grafikkarte ist ausgefallen), lässt sie das
+// Kamerabild bewusst nicht unverändert durch: Die anderen sähen sonst den Raum, den die
+// Person verbergen will. Sie überspringt die Bilder, und diese Person muss es erfahren
+window.addEventListener(AUSFALL_EVENT, () => showBanner('Der Hintergrund funktioniert gerade nicht, die anderen sehen von dir kein Bild. Wähle unter „Hintergrund" etwas anderes oder „Ohne".', null, BANNER_HINTERGRUND));
+window.addEventListener(ERHOLT_EVENT, () => hideBanner(BANNER_HINTERGRUND));
 
 // Nur zeigen, was dieser Browser auch ausführen kann
 if (isBackgroundSupported()) hintergrundButton.hidden = false;
@@ -1381,6 +1393,7 @@ const BANNER_DEVICES = 'geraete';
 const BANNER_CONNECTION = 'verbindung';
 const BANNER_AUDIO = 'ton';
 const BANNER_NOTICE = 'hinweis';
+const BANNER_HINTERGRUND = 'hintergrund';
 
 function showBanner(text, action = null, kind = '') {
     bannerEl.replaceChildren();

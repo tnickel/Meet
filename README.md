@@ -41,7 +41,9 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
   gesendet, und jeder bekommt die Größe, die in seine Kachel passt. Bei knapper Leitung
   stellt der Meeting-Server von selbst auf eine kleinere Größe um
 - Hintergrund je Teilnehmer: Weichzeichner, eines von sechs Bildern oder ein eigenes.
-  Die Erkennung läuft im Browser, ihr Modell kommt vom eigenen Server
+  Die Erkennung läuft im Browser, ihre Modelle kommen vom eigenen Server. Sie hat zwei
+  Stufen und misst von selbst, welche der Rechner schafft: ein genaues Modell auf der
+  Grafikkarte (MODNet, WebGPU) oder das kleine von MediaPipe auf dem Prozessor
 - Begrenzte Versuche je Adresse, damit sich die Zahlen nicht raten lassen
 - Die Anmeldung der Verwaltung lässt sich nicht durchprobieren: Nach 3 falschen
   Versuchen wartet die Adresse 30 Sekunden, jeder weitere Fehler verdoppelt die
@@ -68,8 +70,8 @@ als sichere Seite, Kamera und Mikrofon lassen sich also freigeben.
 | Befehl | Zweck |
 | --- | --- |
 | `npm run dev` | LiveKit-Testserver und Meet zusammen starten |
-| `npm test` | 319 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
-| `npm run test:e2e` | alles im echten Browser durchspielen, 309 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome) |
+| `npm test` | 343 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
+| `npm run test:e2e` | alles im echten Browser durchspielen, 317 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der schwachen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
 | `npm run test:bilder` | die acht Bilder der Anleitung neu aufnehmen |
 | `npm run hash-password` | Hash für ein neues Admin-Passwort erzeugen |
 | `npm run build` | Frontend neu bündeln, läuft vor jedem Start automatisch |
@@ -212,12 +214,13 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   shortcuts.js     Tastaturkürzel: welche Taste bewirkt was
   level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
-  hintergrund.js   Hintergrund-Erkennung, eigenes Bündel, wird erst bei Bedarf geladen
+  hintergrund/     die Erkennung selbst (zwei Stufen, Nachbearbeitung), eigenes Bündel, wird
+                   erst bei Bedarf geladen
   copy.js          Link kopieren mit Bestätigung an der Schaltfläche
   chat.js, messages.js, rejoin.js, devices.js, admin-list.js, ui.js
                    die übrige Logik der Seiten, je Datei ohne Anzeige und im Node testbar
 public/            Einstiegsseite, Meeting-Raum, Verwaltung, Stylesheet
-  hintergrund/     Erkennungsmodell und WebAssembly für den Hintergrund
+  hintergrund/     Modelle, WebAssembly (kopiert) und Lizenztexte der Hintergrund-Erkennung
   hintergruende/   angebotene Hintergrundbilder mit verzeichnis.json
 scripts/           Setup, lokaler Start, Bündeln, Passwort-Hash, Hintergrundbilder
 test/              automatische Tests (npm test)

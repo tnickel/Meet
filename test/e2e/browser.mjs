@@ -21,6 +21,14 @@ const IPHONE_UA =
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// `npm run test:e2e -- --starke-karte` schickt die Test-Browser auf die leistungsstarke
+// Grafikkarte des Rechners (--force_high_performance_gpu, gemessen am 14.12.2026: RTX 4070 statt
+// der kleinen AMD-Einheit) und zwingt die Hintergrund-Erkennung zu MODNet. Sonst rechnet sie
+// mit MediaPipe auf dem Prozessor: der Lauf ist dann auf jedem Rechner gleich schnell und
+// gleich ausgefallen
+export const STARKE_KARTE = process.argv.includes('--starke-karte');
+export const HINTERGRUND_STUFE = STARKE_KARTE ? 'modnet' : 'mediapipe';
+
 // Läuft in jedem Tab noch vor dem Seitenprogramm: ersetzt Kamera, Mikrofon und
 // Bildschirm. window.__meetE2E steuert die Kunstgeräte aus den Tests:
 //   name        steht im Kamerabild,
@@ -49,6 +57,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // 13.12.2026: 32 s „offline" ohne eine Unterbrechung).
 const SYNTHETIC_MEDIA = String.raw`
 (() => {
+    // Die Stufe der Hintergrund-Erkennung steht für den ganzen Lauf fest (HINTERGRUND_STUFE in
+    // browser.mjs), damit sie nicht von der Grafikkarte des Rechners abhängt, auf dem er läuft
+    try {
+        localStorage.setItem('meet:hintergrund-stufe', '__MEET_STUFE__');
+    } catch {}
     const e2e = (window.__meetE2E = { anzeige: null, bildschirmTon: true, verweigern: false, abruf: 0, name: 'Gast', farbton: null, muster: true, netz: null, spuren: [], kopie: '', kopieVerweigern: false, vollbildVerweigern: false });
     const merken = (stream) => {
         for (const track of stream.getTracks()) e2e.spuren.push(track);
@@ -441,7 +454,7 @@ export class Page {
         await connection.send('Runtime.enable');
         await connection.send('Log.enable');
         // Das Kunstgerät muss stehen, bevor das Seitenprogramm läuft
-        await connection.send('Page.addScriptToEvaluateOnNewDocument', { source: SYNTHETIC_MEDIA });
+        await connection.send('Page.addScriptToEvaluateOnNewDocument', { source: SYNTHETIC_MEDIA.replaceAll('__MEET_STUFE__', HINTERGRUND_STUFE) });
         if (init) await connection.send('Page.addScriptToEvaluateOnNewDocument', { source: init });
         // Sprache und Gerät in einem Aufruf: Ein zweiter überschreibt den ersten, und ohne
         // die Browser-Kennung lehnt Chrome den Aufruf ab
@@ -655,6 +668,7 @@ export class Browser {
             '--no-first-run',
             '--no-default-browser-check',
             '--disable-extensions',
+            ...(STARKE_KARTE ? ['--force_high_performance_gpu'] : []),
             'about:blank',
         ];
         const child = spawn(CHROME, args, { stdio: 'ignore', windowsHide: true });

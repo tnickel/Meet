@@ -10,17 +10,25 @@ export const OWN_IMAGE_ID = 'eigen';
 export const BLUR_RADIUS = 12;
 export const CATALOG_URL = '/hintergruende/verzeichnis.json';
 export const CATALOG_DIR = '/hintergruende';
-// Wird erst geladen, wenn jemand einen Hintergrund wählt (rund 10 MB Erkennung)
+// Wird erst geladen, wenn jemand einen Hintergrund wählt. Die Erkennung lädt dann ihre
+// Dateien je Stufe selbst (src/client/hintergrund): 10,7 MB oder 48,9 MB
 const MODULE_URL = '/js/hintergrund.bundle.js';
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const FILE_PATTERN = /^[a-z0-9][a-z0-9-]*\.(png|jpe?g|webp)$/i;
 export const OFF = Object.freeze({ typ: 'aus' });
 export const BLUR = Object.freeze({ typ: 'weichzeichner' });
+// Ereignisse auf window, die die Erkennung auslöst: AUSFALL_EVENT, wenn sie an jedem Bild
+// versagt (die anderen sehen dann von dieser Kamera nichts mehr), ERHOLT_EVENT, wenn sie
+// wieder rechnet. Die Namen stehen hier, weil die Anzeige sie kennt, das Modul aber erst
+// bei Bedarf lädt
+export const AUSFALL_EVENT = 'meet:hintergrund-ausfall';
+export const ERHOLT_EVENT = 'meet:hintergrund-wieder';
 
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-// Kann dieser Browser die Erkennung überhaupt ausführen? Entspricht den Prüfungen
-// der LiveKit-Bibliothek, ohne dafür schon ihr großes Modul zu laden.
+// Kann dieser Browser die Erkennung überhaupt ausführen? Entspricht dem, was der Rahmen
+// von LiveKit verlangt (MediaStreamTrackProcessor oder Zeichenfläche mit captureStream) und
+// der Nachbearbeitung (WebGL2), ohne dafür schon das Modul zu laden.
 export function isBackgroundSupported() {
     if (typeof document === 'undefined') return false;
     const modern = typeof MediaStreamTrackGenerator !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined';

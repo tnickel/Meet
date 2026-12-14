@@ -6,11 +6,13 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 319 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 309
+mit 343 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 317
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
-Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests).
+Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
+Hintergrund-Erkennung ist am 14.12.2026 neu gebaut worden (zwei Stufen, siehe
+[Hintergrund](#hintergrund)); sie kommt mit dem nächsten Update auf den Server.
 
 Auf dem Server selbst geprüft ist, was in [Auf dem Server einrichten](#auf-dem-server-einrichten)
 unter „8. Alles prüfen" steht, und darüber hinaus, dass Ton und Bild von außen über
@@ -53,6 +55,7 @@ in den Fotos sind Testbilder: gezeichnete Figuren statt Menschen.
 | Daten auf dem Server | Docker-Volume `meet-data` (im Container `/app/data/meetings.json`) |
 | Zugriffsprotokoll von nginx für Meet | `/var/log/nginx/meet_access.log`, siehe [Protokoll lesen](#protokoll-lesen) |
 | Versionsnummer und Stand | `package.json` (Feld `version`) und `build.json` (Stand des Commits), siehe [Versionsnummer](#versionsnummer) |
+| Hintergrund-Erkennung | Quelltext `src/client/hintergrund/`, Dateien `public/hintergrund/`, Herkunft und Lizenzen `public/hintergrund/QUELLEN.md`, Erklärung unter [Hintergrund](#hintergrund) |
 | Sicherungen auf dem Server | `/opt/meet/backups/`, sobald der Auftrag aus [Sicherung](#sicherung) eingerichtet ist |
 | nginx auf dem Server | `/etc/nginx/sites-available/meet-tnickel-ki.conf` (die Seite) und `/etc/nginx/conf.d/meet-limits.conf` (die Begrenzungen) |
 | Zertifikat auf dem Server | `/etc/letsencrypt/live/meet.tnickel-ki.de/`, Kopie für den Relay-Dienst in `/etc/livekit/certs/` |
@@ -136,8 +139,9 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 319 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (309 Prüfungen), rund 9 Minuten
+npm test            # 343 Tests von Backend und Browser-Logik, wenige Sekunden
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (317 Prüfungen), rund 9 Minuten
+npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
 
@@ -164,7 +168,7 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 |---|---|
 | Einstiegsseite | Zahl eintippen und einfügen, jede Ablehnung mit ihrer Erklärung, die Adressen, den Punkt mit dem Zustand des Meetings (grün, rot mit Anfangszeit, grau), den Wechsel auf grün von selbst, die Begrenzung bei zu vielen verschiedenen Zahlen, das Laden über eine gedrosselte Leitung (gesperrte Schaltfläche, kein Neuladen durch Enter, das Getippte bleibt) |
 | Meeting-Raum | Ton und Bild in beide Richtungen, Mikrofon und Kamera aus und an, Bildschirm teilen mit Ton (beenden per Schaltfläche und über die Browser-Leiste), Vollbild des geteilten Bilds, Chat, Tastaturkürzel, die Rückfrage vor dem Verlassen, den Hinweis wenn man allein im Raum ist, Wiederkommen, Seite neu laden. Dazu am Bildschirm ausgerechnet, ob weiße Schrift auf den Schaltflächen lesbar ist (mindestens 4,5 : 1) |
-| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? |
+| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? Dazu die Erkennung selbst: Welche Stufe sie rechnet, wie lange sie je Bild braucht, und dass sie beim Versagen das Kamerabild nicht weiterreicht, sondern ein Hinweisband zeigt |
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
 | Verwaltung | Anmeldung, die Versionsangabe auf der Anmeldung und im Dashboard, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
@@ -182,6 +186,18 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
   Die Gruppen heißen Einstiegsseite, Meeting-Raum, Geräte und Hintergrund, Verbindung,
   Qualitätsstufen, Verwaltung und Anordnung am Bildschirm. Nach Änderungen am Quelltext
   der Seiten vorher `npm run build`.
+- Die Hintergrund-Erkennung rechnet im Test immer mit der schwachen Stufe (MediaPipe), egal
+  welche Grafikkarte der Rechner hat: So rechnet jeder Rechner den Lauf gleich. Die starke
+  Stufe (MODNet) prüft `npm run test:e2e -- --starke-karte`: Er schickt die Test-Browser auf
+  die leistungsstarke Grafikkarte und zwingt die Erkennung zu MODNet. Auf einem Rechner
+  ohne solche Karte wird dieser Lauf vermutlich fehlschlagen (MODNet braucht auf der kleinen
+  AMD-Einheit über eine Sekunde je Bild), das sagt dann nichts über das Programm.
+- Die Bilder dieser Anleitung nimmt `npm run test:bilder` alle in einem Lauf neu auf, mit der
+  schwachen Stufe der Erkennung. Das Bild „Zweite Person mit Hintergrund" stammt aus einem Lauf
+  mit `--starke-karte` (`node test/e2e/run.mjs --bilder --starke-karte`): Er zeichnet viele
+  Pixel um genau eine Farbstufe anders, ohne dass man es sieht; nimm aus ihm nur die zwei
+  Hintergrund-Bilder. Vor jedem Bild wartet das Skript 450 Millisekunden, damit die Übergänge
+  der Oberfläche (0,3 Sekunden, etwa der Leuchtrahmen eines Eingabefelds) fertig sind.
 - Ein zweiter Lauf, während schon einer läuft, endet sofort mit einem Hinweis und fasst
   nichts an (beide brauchen dieselben Ports).
 - Der Test beendet seine Chrome-Fenster selbst. Bricht er ab, entfernt der nächste Lauf
@@ -244,7 +260,7 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 - „Beenden" fragt kurz nach und trennt dann sofort alle Teilnehmer.
 - Die Anmeldung gilt 8 Stunden. „Abmelden" sitzt oben rechts.
 - **Welche Version läuft:** Auf der Anmeldung steht es unter „Zur Einstiegsseite", im
-  Dashboard rechts oben neben „Abmelden": „Meet 0.2.0 · Stand 1a2b3c4". Die erste Zahl
+  Dashboard rechts oben neben „Abmelden": „Meet 0.3.0 · Stand 1a2b3c4". Die erste Zahl
   ist die Versionsnummer, der Rest die Nummer des Commits, aus dem das Paket geschnürt
   wurde (siehe [Versionsnummer](#versionsnummer)). So siehst du ohne Suche, ob auf dem
   Server die Fassung läuft, die du eingespielt haben willst.
@@ -472,6 +488,9 @@ Jeder Teilnehmer wählt selbst, was hinter ihm zu sehen ist. Die Schaltfläche
 
 ![Zweite Person mit Hintergrund](bilder/meeting-hintergrund.png)
 
+*Dieses Bild ist mit der starken Stufe der Erkennung aufgenommen; die schwache zeichnet die
+Ränder und feine Haare grober.*
+
 Die Wahl wird im Browser gemerkt und gilt beim nächsten Meeting wieder. Ein eigenes
 Bild wird auf höchstens 1280 Pixel verkleinert und nur im eigenen Browser gespeichert,
 nicht auf dem Server.
@@ -480,13 +499,45 @@ So funktioniert es: Der Browser der jeweiligen Person erkennt sie vor der Kamera
 ersetzt dahinter alles. Die anderen bekommen nur das fertige Videosignal, ihre Geräte
 haben damit keine Arbeit.
 
-- Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (rund 10 MB). Das
-  dauert je nach Verbindung einige Sekunden, danach ist sie im Browser zwischengespeichert.
+Die Erkennung gibt es in zwei Stufen. Welche ein Rechner schafft, misst der Browser,
+bevor er etwas Großes lädt (ein Kurztest der Grafikkarte, wenige Millisekunden):
+
+| Stufe | Wann | Erkennung | Besonderheiten |
+|---|---|---|---|
+| **Schwach** | immer möglich, auch ohne Grafikkarte und auf Handys | das kleine Modell von MediaPipe, gerechnet auf dem Prozessor (rund 10,7 MB, gepackt 3,4 MB) | läuft überall, rund 10 ms je Bild; sieht kein feines Haar, die Ränder sind grober |
+| **Stark, verkleinert** | mittelstarke Grafikkarte | MODNet in halber Größe (dieselben Dateien) | gutes Haar, halber Aufwand |
+| **Stark** | schnelle Grafikkarte (gemessen an einer RTX 4070: 34 ms je Bild, rund 29 Bilder in der Sekunde) | MODNet in voller Größe, gerechnet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten, kein heller Saum |
+
+Derselbe Feinschliff arbeitet in allen Stufen (seit dem 14.12.2026): Die Kante wird aus den
+Farben des Kamerabilds nachgezogen, die Deckkraft wird über die Zeit geglättet, wo sich das
+Bild nicht ändert (das nimmt das Flackern; an bewegten Stellen folgt sie sofort), und der
+alte Hintergrund wird aus den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor
+im Lauf zu langsam, schaltet die Erkennung von selbst eine Stufe tiefer.
+
+- Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (schwach: rund 10,7 MB,
+  stark: rund 48,9 MB; nginx packt beide, dann 3,4 und 29,5 MB, am 14.12.2026 gemessen). Das
+  dauert je nach Verbindung einige Sekunden. Danach muss der Browser sie nicht nochmals
+  herunterladen: Er behält sie und fragt nur nach, ob sie sich geändert hat.
+- **Zwei Grafikkarten im Rechner** (etwa eine kleine im Prozessor und eine starke): Chrome
+  nimmt von sich aus die kleine, auch wenn die Seite die starke anfragt (gemessen am
+  14.12.2026 an einer RTX 4070 neben einer AMD-Einheit: WebGPU und WebGL2 bleiben bei der
+  kleinen). Damit die starke Stufe kommt, muss Windows Chrome zur starken Karte schicken:
+  Einstellungen → System → Bildschirm → Grafik → Chrome hinzufügen → „Hohe Leistung". Danach
+  Chrome neu starten.
 - Die Erkennung braucht Rechenleistung im eigenen Gerät. Auf älteren Handys kann das
   Bild träge werden, dann lieber „Ohne" wählen.
 - Am besten funktioniert die Erkennung bei Licht von vorne. Gegenlicht und dunkle Räume
-  machen die Ränder unsauber.
-- Fehhlt die Schaltfläche, kann dieser Browser keine Hintergrund-Erkennung ausführen.
+  machen die Ränder unsauber. Feines, helles Haar vor hellem Grund bleibt die schwerste
+  Stelle, in jeder Stufe.
+- Fehlt die Schaltfläche, kann dieser Browser keine Hintergrund-Erkennung ausführen.
+
+**Fehlersuche:** Was die Erkennung gerade macht, steht im Browser unter
+`window.__meetHintergrund` (in der Konsole der Entwicklerwerkzeuge eingeben): `stufe`,
+`modellMs` und `bildMs` (Zeit je Bild), `kurztest` (Ergebnis der Messung der Grafikkarte).
+Die Stufe lässt sich für eine Seite festlegen, in derselben Konsole:
+`localStorage.setItem('meet:hintergrund-stufe', 'modnet')` (oder `'mediapipe'`), danach die
+Seite neu laden. `localStorage.removeItem('meet:hintergrund-stufe')` stellt das Wählen
+nach Messung wieder her. Ein erzwungenes `modnet` schaltet zur Laufzeit nicht zurück.
 
 ### Was bei Störungen passiert
 
@@ -500,6 +551,8 @@ haben damit keine Arbeit.
 | Seite neu geladen | gleichbedeutend mit Verlassen; mit „Teilnehmen" wieder einsteigen |
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
+| Die Erkennung versagt mitten im Meeting (etwa die Grafikkarte fällt aus) | Sie lässt das Kamerabild **nicht** unverändert durch: Die anderen sehen das letzte Bild weiter statt deinem Raum. Sie versucht es nach drei Bildern eine Stufe tiefer, und nach einer halben Sekunde sagt dir ein Hinweisband: „Der Hintergrund funktioniert gerade nicht". Dann unter „Hintergrund" etwas anderes oder „Ohne" wählen. Rechnet sie wieder von selbst, verschwindet der Hinweis |
+| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Die Seite rechnet vermutlich mit der schwachen Stufe (siehe [Hintergrund](#hintergrund)): `window.__meetHintergrund` in der Konsole sagt, welche. Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
 | Vollbild des geteilten Bilds verweigert der Browser | kurzer Hinweis „Vollbild ist hier nicht möglich", verschwindet nach fünf Sekunden von selbst |
 | Die Verwaltung verlängert das Meeting, während du drin sitzt | die Restzeit in der Kopfzeile springt auf das neue Ende. Du musst nichts tun |
 
@@ -536,6 +589,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht, wird nicht gespeichert | – |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
+| Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
 | Anmeldeversuche | je Adresse (bei IPv6: je Adressblock) 3 Versuche frei; schlagen 3 fehl, Wartezeit von 30 Sekunden, jeder weitere Fehler verdoppelt sie, höchstens 15 Minuten. Auch gleichzeitige Anfragen ändern daran nichts. Für alle Adressen zusammen: 10 Versuche aus 3 Adressen in einer Viertelstunde pausieren die Anmeldung für alle, ebenfalls 15 Minuten. nginx lässt zudem höchstens 6 je Minute und Adresse durch | `server/lockout.js` (`LOGIN_LOCK` steht in `server/app.js`), `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
@@ -838,11 +892,11 @@ dass Meet antwortet.
 | Prüfung | Erwartet |
 |---|---|
 | `docker compose ps` | `livekit` und `app` stehen auf „Up", `app` auf „(healthy)" |
-| `docker compose logs --tail=50 livekit`, danach `docker compose logs --tail=50 app` | keine Zeile von Meet mit `FEHLER` in den ersten Spalten; die letzte `INFO`-Zeile beginnt mit „Meet", danach folgen Versionsnummer und Stand, z. B. „Meet 0.2.0 (Stand 1a2b3c4) läuft auf …" |
-| `curl -s https://meet.tnickel-ki.de/api/health` | `{"ok":true,"version":"0.2.0","build":"1a2b3c4"}`. `build` ist die abgekürzte Nummer des Commits, aus dem das Paket geschnürt wurde; sie stimmt mit der Zeile überein, die lokal `git log --oneline -1` zeigt (siehe [Versionsnummer](#versionsnummer)) |
+| `docker compose logs --tail=50 livekit`, danach `docker compose logs --tail=50 app` | keine Zeile von Meet mit `FEHLER` in den ersten Spalten; die letzte `INFO`-Zeile beginnt mit „Meet", danach folgen Versionsnummer und Stand, z. B. „Meet 0.3.0 (Stand 1a2b3c4) läuft auf …" |
+| `curl -s https://meet.tnickel-ki.de/api/health` | `{"ok":true,"version":"0.3.0","build":"1a2b3c4"}`. `build` ist die abgekürzte Nummer des Commits, aus dem das Paket geschnürt wurde; sie stimmt mit der Zeile überein, die lokal `git log --oneline -1` zeigt (siehe [Versionsnummer](#versionsnummer)) |
 | `curl -s -o /dev/null -w '%{size_download} Bytes, %{http_code}\n' -H 'Accept-Encoding: gzip' https://meet.tnickel-ki.de/js/app.bundle.js` | am 13.12.2026 `180463 Bytes, 200`: Die Programmdatei kommt gepackt an (ungepackt sind es 653997 Bytes; beides ändert sich mit jeder Änderung am Quelltext, entscheidend ist der Unterschied) |
 | In der Verwaltung angemeldet haben, danach `grep -c meet_session /var/log/nginx/meet_access.log` und `grep -c 'access_token=' /var/log/nginx/meet_access.log` | beides `0`: Das Zugriffsprotokoll von Meet enthält weder das Anmelde-Cookie noch Zugangstoken |
-| `https://meet.tnickel-ki.de/admin` im Browser | die Anmeldung erscheint, darunter steht „Meet 0.2.0 · Stand 1a2b3c4" mit derselben Nummer wie `build`; anmelden klappt, und rechts oben neben „Abmelden" steht dieselbe Angabe |
+| `https://meet.tnickel-ki.de/admin` im Browser | die Anmeldung erscheint, darunter steht „Meet 0.3.0 · Stand 1a2b3c4" mit derselben Nummer wie `build`; anmelden klappt, und rechts oben neben „Abmelden" steht dieselbe Angabe |
 | Meeting anlegen, in einem zweiten Fenster beitreten | das eigene Bild ist zu sehen, im ersten Fenster das des anderen |
 | Mit dem Handy über Mobilfunk beitreten (nicht im heimischen WLAN) | Bild und Ton kommen an. Das zeigt, dass 7881 und 7882 wirklich von außen offen sind |
 | Von einem anderen Rechner aus, wie in [Schritt 2](#2-firewall): `Test-NetConnection meet.tnickel-ki.de -Port 7880`, danach `-Port 3005` | beides `TcpTestSucceeded : False`. Bei `-Port 7881` steht `True` |
@@ -946,7 +1000,7 @@ Jede Zeile von Meet beginnt mit Zeitstempel, Ebene und Meldung:
 | `FEHLER` | etwas ist schiefgegangen: der Meeting-Server ist nicht erreichbar, ein Raum ließ sich nicht beenden, ein unerwarteter Fehler. Der Aufrufverlauf steht eingerückt in den Folgezeilen |
 
 - Die Zeit ist Mitteleuropäische Zeit, mit Hundertstel-Sekunden.
-- Die erste Zeile nach jedem Start nennt die Version: „Meet 0.2.0 (Stand 1a2b3c4) läuft
+- Die erste Zeile nach jedem Start nennt die Version: „Meet 0.3.0 (Stand 1a2b3c4) läuft
   auf …". Sie sagt auf einen Blick, welche Fassung seit dem Neustart läuft (siehe
   [Versionsnummer](#versionsnummer)).
 - **Namen stehen nur an einer Stelle im Protokoll:** wenn jemand vor dem Anfang eines
@@ -1048,7 +1102,7 @@ Lieber machen, wenn kein Meeting läuft. `.env` und die Daten bleiben unberührt
    curl -s https://meet.tnickel-ki.de/api/health
    ```
 
-   Erwartet: `{"ok":true,"version":"0.2.0","build":"…"}`. `build` muss die Nummer des
+   Erwartet: `{"ok":true,"version":"0.3.0","build":"…"}`. `build` muss die Nummer des
    Commits sein, den du eingespielt hast; lokal zeigt `git log --oneline -1` dieselbe
    Nummer. Steht noch die alte, lief Schritt 5 nicht bis zum Neustart: Protokoll von `app`
    lesen (`docker compose logs --tail=50 app`). Auf der Anmeldung der Verwaltung und in
@@ -1070,7 +1124,7 @@ Jede Fassung von Meet trägt zwei Angaben, die zusammen sagen, was läuft:
 
 | Angabe | Beispiel | Wo sie herkommt |
 |---|---|---|
-| Die Nummer | `0.2.0` | steht von Hand in `package.json`, im Feld `version` |
+| Die Nummer | `0.3.0` | steht von Hand in `package.json`, im Feld `version` |
 | Der Stand | `1a2b3c4` | die ersten sieben Zeichen der Commit-Nummer. git schreibt sie beim Schnüren des Pakets nach `build.json`; in `.gitattributes` steht dafür `build.json export-subst` |
 
 Die Nummer sagt, welche Fassung gemeint ist. Der Stand sagt ganz genau, welcher Quelltext
@@ -1081,7 +1135,7 @@ Funktion, ein anderer Ablauf, eine Korrektur. Rein technische Änderungen (Komme
 Anleitung, Tests) brauchen keine neue Nummer:
 
 ```
-npm version 0.3.0 --no-git-tag-version
+npm version 0.4.0 --no-git-tag-version
 ```
 
 Das ändert nur `package.json` und `package-lock.json`; committen wie jede andere Änderung.
@@ -1091,9 +1145,9 @@ Ohne `--no-git-tag-version` würde npm zusätzlich ein Tag und einen Commit anle
 
 | Wo | Was dort steht |
 |---|---|
-| Verwaltung (`/admin`): auf der Anmeldung unter „Zur Einstiegsseite", im Dashboard rechts oben neben „Abmelden" | „Meet 0.2.0 · Stand 1a2b3c4" |
-| Erste Zeile im Protokoll von `app` nach jedem Start | „Meet 0.2.0 (Stand 1a2b3c4) läuft auf …" |
-| `curl -s https://meet.tnickel-ki.de/api/health`, von überall abfragbar | `{"ok":true,"version":"0.2.0","build":"1a2b3c4"}` |
+| Verwaltung (`/admin`): auf der Anmeldung unter „Zur Einstiegsseite", im Dashboard rechts oben neben „Abmelden" | „Meet 0.3.0 · Stand 1a2b3c4" |
+| Erste Zeile im Protokoll von `app` nach jedem Start | „Meet 0.3.0 (Stand 1a2b3c4) läuft auf …" |
+| `curl -s https://meet.tnickel-ki.de/api/health`, von überall abfragbar | `{"ok":true,"version":"0.3.0","build":"1a2b3c4"}` |
 | lokal, im Projektordner | die Nummer steht in `package.json`; `git log --oneline -1` nennt den letzten Stand |
 
 - Die Verwaltung holt die Angabe vom Lebenszeichen des Servers (`/api/health`); die Zeile
@@ -1192,7 +1246,7 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | Port schon belegt | `ss -ltnp` ausführen und die Zeilen mit `7880`, `7881`, `7882` oder `3005` suchen; die letzte Spalte nennt das Programm |
 | `app` startet nach einem Update immer wieder neu | Protokoll von `app` lesen (`docker compose logs --tail=50 app`); meist fehlt ein Wert in `.env` |
 | `app` steht auf „(unhealthy)", die Seite geht aber | Meet antwortet auf die Zustandsprüfung nicht, innerhalb von 90 Sekunden dreimal. Protokoll von `app` lesen; `docker compose restart app` |
-| In der Verwaltung fehlt die Zeile mit der Versionsnummer, oder es steht „Meet 0.2.0" ohne „Stand" | für die Bedienung harmlos. Fehlt die ganze Zeile, konnte die Seite das Lebenszeichen des Servers (`/api/health`) nicht lesen: Seite neu laden. Steht die Nummer ohne Stand, wurde das Paket nicht mit `git archive` geschnürt, etwa von Hand aus dem Arbeitsordner (siehe [Versionsnummer](#versionsnummer)) |
+| In der Verwaltung fehlt die Zeile mit der Versionsnummer, oder es steht „Meet 0.3.0" ohne „Stand" | für die Bedienung harmlos. Fehlt die ganze Zeile, konnte die Seite das Lebenszeichen des Servers (`/api/health`) nicht lesen: Seite neu laden. Steht die Nummer ohne Stand, wurde das Paket nicht mit `git archive` geschnürt, etwa von Hand aus dem Arbeitsordner (siehe [Versionsnummer](#versionsnummer)) |
 
 ## Sicherheit
 
@@ -1239,12 +1293,14 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
   Anmeldung. Es sagt nur, dass Meet antwortet, dazu Versionsnummer und Stand (seit dem
   13.12.2026; siehe [Versionsnummer](#versionsnummer)) – nichts über Meetings, Personen
   oder Einstellungen.
-- Die Hintergrund-Erkennung läuft vollständig im Browser des Teilnehmers. Ihr Modell und
-  ihre Programmdateien kommen vom eigenen Server, nicht von einem CDN
+- Die Hintergrund-Erkennung läuft vollständig im Browser des Teilnehmers. Ihre Modelle und
+  Programmdateien kommen vom eigenen Server, nicht von einem CDN
   (Herkunft: `public/hintergrund/QUELLEN.md`). Ein eigenes Hintergrundbild verlässt das
   Gerät nur als Teil des Videosignals.
 - Die Sicherheitsregel der Seite erlaubt zusätzlich WebAssembly (`wasm-unsafe-eval`), weil
   die Erkennung darin steckt. Eingebetteter Skripttext und `eval` bleiben verboten.
+  WebGPU (die starke Stufe der Erkennung, seit dem 14.12.2026) braucht an der Regel nichts
+  zu ändern: Die Dateien kommen vom eigenen Server.
   Verbindungen darf die Seite nur zu sich selbst und zum Meeting-Server aufbauen.
 - Das Protokoll auf dem Server enthält Zeit, Meeting-Zahl und Adresse der Anfrage. Einen
   Namen enthält nur die Zeile über einen Versuch vor dem Anfang eines Meetings. Das
@@ -1305,11 +1361,24 @@ Die angebotenen Hintergrundbilder liegen in `public/hintergruende/`:
 
 Der Weichzeichner zeigt als Vorschau das erste Bild der Liste unscharf.
 
-Die Dateien der Erkennung liegen in `public/hintergrund/`: das Modell
-(`selfie_segmenter.tflite`, 250 KB) und die WebAssembly-Dateien (`wasm/`, 9,4 MB, kopiert
-`npm run build`). Der Browser lädt sie erst, wenn jemand einen Hintergrund wählt. Für den
-Server braucht das nichts Weiteres; auf dem Server entstehen sie beim Bauen des
-Docker-Images. Herkunft der Dateien: `public/hintergrund/QUELLEN.md`.
+Die Dateien der Erkennung liegen in `public/hintergrund/`:
+
+| Datei | Stufe | Größe | gehört ins Repository |
+|---|---|---|---|
+| `selfie_segmenter.tflite` | schwach | 250 KB | ja |
+| `wasm/` (WebAssembly von MediaPipe) | schwach | 9,4 MB | nein, kopiert `npm run build` |
+| `modnet_fp32.onnx` | stark | 25,9 MB | ja |
+| `ort/` (ONNX Runtime Web 1.22.0, WebGPU) | stark | 22,3 MB | nein, kopiert `npm run build` |
+| `lizenzen/` | beide | – | ja (Lizenztexte) |
+
+Der Browser lädt die Dateien der schwachen Stufe erst, wenn jemand einen Hintergrund wählt,
+die der starken erst, wenn der Kurztest der Grafikkarte sie empfiehlt. Für den Server braucht
+das nichts Weiteres; die kopierten Dateien entstehen beim Bauen des Docker-Images. nginx
+packt seit dem 14.12.2026 auch `application/wasm` (`deploy/nginx-meet.conf`): Auf dem Server
+gilt das, sobald die geänderte Datei dort eingespielt ist.
+**Achtung:** Das Modell `modnet_fp32.onnx` liegt mit 26 MB im Git. Ein neuer Klon und das
+Paket für den Server (`git archive`) sind entsprechend größer. Herkunft der Dateien:
+`public/hintergrund/QUELLEN.md`.
 
 ## Aufbau
 
@@ -1331,12 +1400,17 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   shortcuts.js     Tastaturkürzel: welche Taste bewirkt was, Aufschrift am Mac
   level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
-  hintergrund.js   Hintergrund-Erkennung, eigenes Bündel, wird erst bei Bedarf geladen
+  hintergrund/     die Erkennung selbst, eigenes Bündel, wird erst bei Bedarf geladen:
+                   index.js (Einstieg), transformer.js (Kette Bild für Bild, Wahl der Stufe),
+                   stufe.js (welche Stufe dieser Rechner schafft, reine Logik), kurztest.js
+                   (misst die Grafikkarte), modnet.js (MODNet auf der Grafikkarte),
+                   mediapipe.js (MediaPipe auf dem Prozessor), verfeinerung.js (Kante,
+                   Zeitglättung, Entmischen, Zusammensetzen)
   copy.js          Link kopieren mit Bestätigung an der Schaltfläche (Raum und Verwaltung)
   chat.js, messages.js, rejoin.js, devices.js, admin-list.js, ui.js
                    die übrige Logik der Seiten, je Datei ohne Anzeige und im Node testbar
 public/            Einstiegsseite, Meeting-Raum, Verwaltung, Stylesheet
-  hintergrund/     Erkennungsmodell und WebAssembly für den Hintergrund
+  hintergrund/     Modelle, WebAssembly (kopiert) und Lizenztexte der Hintergrund-Erkennung
   hintergruende/   angebotene Hintergrundbilder mit verzeichnis.json
 scripts/           Setup, lokaler Start, Bündeln, Passwort-Hash, Hintergrundbilder
 test/              Einheitstests (npm test)
@@ -1355,12 +1429,19 @@ Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Gerä
 einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
 und Ton in unsichtbaren Chrome-Fenstern.
 
-- **Hintergrund-Erkennung mit einem echten Menschen.** Im Test ist die Person eine
-  gezeichnete Figur mit Hautton, Haaren und Pullover. Die Erkennung findet sie: Vor dem
-  Weichzeichner bleibt sie unverändert, vor einem Hintergrundbild steht sie weiter im
-  Bild. Aber sie schimmert an den Rändern halb durch, denn eine Zeichnung ist für die
-  Erkennung kein echter Mensch. Ob ein Mensch deckend bleibt und wie sauber die Ränder
-  sind (Haare, Brille, bewegte Hände), zeigt erst der Versuch mit echter Kamera.
+- **Hintergrund-Erkennung mit einer echten Kamera.** Im Browser-Test ist die Person eine
+  gezeichnete Figur mit Hautton, Haaren und Pullover. Vor dem Weichzeichner bleibt sie
+  unverändert, vor einem Hintergrundbild steht sie weiter im Bild. Mit der schwachen Stufe
+  (MediaPipe) schimmert sie an den Rändern halb durch, denn eine Zeichnung ist für die
+  Erkennung kein echter Mensch; der gezeichnete Pullover gilt ihr gar nicht als Person. Die
+  starke Stufe (MODNet) nimmt die ganze Figur. Mit echten Menschen ist die Erkennung am
+  14.12.2026 nur am Rechner geprüft, außerhalb des festen Tests: an vier Videos und einem
+  Foto (1280 × 720, darunter ein Hochformat), auf einer RTX 4070 und auf einer kleinen
+  AMD-Grafikeinheit. Ergebnis: Die starke Stufe lässt Haare und Kanten sauber stehen; die
+  schwache bleibt grober und schneidet feines Haar ab. Das Flackern an ruhigen Kanten sank
+  in beiden Stufen um 41 bis 73 %. Nicht geprüft ist, wie sich das live anfühlt: Brille,
+  bewegte Hände, mehrere Personen, Gegenlicht, dunkle Räume, und wie schnell die starke
+  Stufe auf anderen Grafikkarten ist als den beiden gemessenen.
 - **Docker und der Server auf Dauer.** Gebaut, gestartet und mit zwei Personen in einem
   Meeting geprüft sind die Container am 13.12.2026, ebenso die nginx-Dateien und der
   Hook. Nicht gemessen: der Speicherbedarf über Stunden, fünf Personen gleichzeitig, ein
@@ -1428,7 +1509,13 @@ und Ton in unsichtbaren Chrome-Fenstern.
   auf einem echten Gerät. Dort offen: die Bildschirmtastatur beim Chatschreiben, das
   Drehen des Geräts, die Adressleiste, die beim Scrollen ein- und ausblendet, und echte
   Kameras, die hochkante Bilder liefern. Das gilt auch für den Hintergrund: wie viel
-  Rechenzeit er auf einem älteren Handy kostet, ist ungemessen.
+  Rechenzeit er auf einem älteren Handy kostet, ist ungemessen, und ob sein Handybrowser
+  WebGPU für die starke Stufe hat (die schwache braucht es nicht). Hochkante Kamerabilder
+  selbst sind am Rechner geprüft: Beide Stufen rechnen im Hochformat. (Dabei kam am
+  14.12.2026 ein Fehler der neuen Nachbearbeitung zum Vorschein: Bei einer Bildbreite, die
+  nicht durch 4 teilbar ist – etwa 674 Pixel –, lud sie die Deckkraft gar nicht ein. Behoben.
+  Ein fester Test dafür gibt es nicht: Die Nachbearbeitung braucht einen Grafikkontext, den
+  es im Node nicht gibt.)
 - **Der Relay-Dienst in einem echten strengen Netz.** Dass der Relay über UDP (3478) Ton
   und Bild trägt, ist von außen erzwungen und gemessen (13.12.2026). Nicht gemessen ist
   ein echtes Firmennetz. Der Relay hilft dort nur, wenn das Netz UDP zu 3478 durchlässt;

@@ -45,6 +45,10 @@ export const PICTURE_PAGE = {
 export async function takePictures({ env, t, check }) {
     const dir = path.join(rootDir, 'doc', 'bilder');
     const shot = async (page, name) => {
+        // Die Übergänge der Oberfläche dauern 0,3 Sekunden (etwa der Leuchtrahmen eines
+        // Eingabefelds nach dem Antippen): Erst danach ist das Bild fertig. Am 14.12.2026
+        // zeigte ein Bild den Rahmen halb fertig
+        await sleep(450);
         await page.screenshot(path.join(dir, `${name}.png`));
         console.log(`  Bild  doc/bilder/${name}.png`);
     };
