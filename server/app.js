@@ -46,6 +46,80 @@ const waitText = (ms) => {
     return `${minutes} Minute${minutes === 1 ? '' : 'n'}`;
 };
 
+// ─── Sirene (Homey-Webhook) ──────────────────────────────────
+// Betritt jemand ein laufendes Meeting, ruft Meet den Webhook von Homey auf:
+// https://webhook.homey.app/<HOMEY-ID>/<EVENT>?tag=<TON>. In Homey startet das Event einen
+// Flow, der die Sirene einen Ton spielen lässt. Welcher Ton, steht im Flow: entweder je
+// Ton ein eigenes Event, oder ein Flow, der den mitgeschickten Tag auswertet. So ist es
+// auch im MqlTradeMonitor angebunden (HomeyService). Die Einstellungen stehen in der
+// Datei der Meetings (MeetingStore, Gruppe 'siren') und lassen sich in der Verwaltung ändern.
+export const SIREN_DEFAULTS = {
+    enabled: false,
+    homeyId: '',
+    event: 'meet_gong',
+    tag: '',
+    repeat: 1,
+    cooldownSeconds: 30,
+};
+const SIREN_LIMITS = { repeatMax: 5, cooldownMaxSeconds: 3600, tagMaxLength: 60, pauseMs: 3000, timeoutMs: 5000 };
+
+// Prüft die Einstellungen aus der Verwaltung. Liefert { siren, errors }; siren enthält
+// immer alle Felder (fehlende mit den Vorgaben)
+export function normalizeSiren(input = {}) {
+    const errors = [];
+    const text = (value) => (typeof value === 'string' ? value.trim() : '');
+    const whole = (value, fallback, min, max) => {
+        const parsed = Number.parseInt(value, 10);
+        return Number.isNaN(parsed) ? fallback : Math.min(max, Math.max(min, parsed));
+    };
+
+    const homeyId = text(input.homeyId);
+    const event = text(input.event) || SIREN_DEFAULTS.event;
+    // Steuerzeichen haben in einer Adresse nichts verloren
+    const tag = text(input.tag).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, SIREN_LIMITS.tagMaxLength);
+    const siren = {
+        enabled: input.enabled === true,
+        homeyId,
+        event,
+        tag,
+        repeat: whole(input.repeat, SIREN_DEFAULTS.repeat, 1, SIREN_LIMITS.repeatMax),
+        cooldownSeconds: whole(input.cooldownSeconds, SIREN_DEFAULTS.cooldownSeconds, 0, SIREN_LIMITS.cooldownMaxSeconds),
+    };
+
+    // Die Homey-ID und das Event werden Teil des Pfads: nur Buchstaben, Ziffern, - und _
+    if (homeyId && !/^[A-Za-z0-9]{1,64}$/.test(homeyId)) errors.push('Die Homey-ID darf nur Buchstaben und Ziffern enthalten.');
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(event)) errors.push('Der Event-Name darf nur Buchstaben, Ziffern, - und _ enthalten.');
+    if (siren.enabled && !homeyId) errors.push('Zum Einschalten der Sirene fehlt die Homey-ID.');
+    return { siren, errors };
+}
+
+// Adresse des Webhooks. Der Rechner ist fest: Meet ruft nie eine andere Adresse auf
+export function sirenUrl(siren) {
+    const url = new URL(`https://webhook.homey.app/${encodeURIComponent(siren.homeyId)}/${encodeURIComponent(siren.event)}`);
+    if (siren.tag) url.searchParams.set('tag', siren.tag);
+    return url.toString();
+}
+
+// Ruft den Webhook so oft auf wie eingestellt, mit kurzer Pause dazwischen. Liefert
+// { ok, status } des letzten Aufrufs; wirft nie
+export async function ringSiren(siren, webhook, { pauseMs = SIREN_LIMITS.pauseMs } = {}) {
+    const url = sirenUrl(siren);
+    let result = { ok: false, status: 0 };
+    for (let i = 0; i < siren.repeat; i += 1) {
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, pauseMs));
+        try {
+            const response = await webhook(url);
+            result = { ok: Boolean(response?.ok), status: response?.status ?? 0 };
+        } catch {
+            result = { ok: false, status: 0 };
+        }
+    }
+    return result;
+}
+
+// Der Aufruf des Webhooks im Betrieb: GET mit Zeitlimit
+const homeyWebhook = (url) => fetch(url, { method: 'GET', signal: AbortSignal.timeout(SIREN_LIMITS.timeoutMs) });
+
 // Fehler, der als JSON-Antwort mit Statuscode an den Client geht
 export class ApiError extends Error {
     constructor(status, message, extra = {}) {
@@ -125,7 +199,16 @@ const sendPage = (res, file) =>
 
 // Baut die komplette Express-App. Abhängigkeiten werden übergeben, damit sie in
 // Tests austauschbar sind.
-export function createApp({ config, store, livekit, now = () => Date.now(), log = console, newCode = generateCode }) {
+export function createApp({
+    config,
+    store,
+    livekit,
+    now = () => Date.now(),
+    log = console,
+    newCode = generateCode,
+    webhook = homeyWebhook,
+    sirenPauseMs,
+}) {
     const app = express();
     const sessions = new Sessions({ secret: config.sessionSecret, ttlSeconds: config.limits.sessionTtlSeconds });
     const joinLimiter = new RateLimiter({ windowMs: 60_000, max: 20 });
@@ -138,6 +221,23 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
     const statusVariety = new DistinctLimiter({ windowMs: 60_000, max: 6 });
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
+
+    // Die Sirene beim Beitritt: Nach einem Gong bleibt sie für die eingestellte Wartezeit
+    // still, damit mehrere Beitritte kurz nacheinander nicht dauernd klingeln
+    let lastGongAt = -Infinity;
+    const sirenSettings = () => normalizeSiren({ ...SIREN_DEFAULTS, ...store.getSetting('siren') }).siren;
+    const gongOnJoin = (code) => {
+        const siren = sirenSettings();
+        if (!siren.enabled || !siren.homeyId) return;
+        const at = now();
+        if (at - lastGongAt < siren.cooldownSeconds * 1000) return;
+        lastGongAt = at;
+        // Der Beitritt wartet nicht auf die Sirene
+        ringSiren(siren, webhook, { pauseMs: sirenPauseMs }).then((result) => {
+            if (result.ok) log.info(`Sirene beim Beitritt ${code} ausgelöst`);
+            else log.warn(`Sirene beim Beitritt ${code} nicht erreicht (Status ${result.status || 'keine Antwort'})`);
+        });
+    };
 
     // Meldungen über Anfragen, die der Absender verschuldet hat, sind je Adresse begrenzt:
     // Mit einem Strom sinnloser Anfragen ließe sich sonst das Protokoll überspülen, und
@@ -309,6 +409,8 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
                 });
                 // Namen gehören nicht ins Protokoll: Zum Zuordnen genügen Zahl, Adresse und Zeit
                 log.info(`Beitritt ${code} von ${ip}`);
+                // Ein erneuter Beitritt nach Verbindungsabbruch (rejoin) ist niemand Neues
+                if (body.rejoin !== true) gongOnJoin(code);
                 res.json({
                     url: config.livekit.publicUrl,
                     token,
@@ -549,6 +651,42 @@ export function createApp({ config, store, livekit, now = () => Date.now(), log 
             const updated = store.update(meeting.code, patch);
             log.info(`Meeting ${meeting.code} beendet`);
             res.json({ meeting: adminMeeting(updated, config.baseUrl, now()) });
+        }),
+    );
+
+    // ─── Admin: Sirene (Homey) ───────────────────────────────
+
+    app.get('/api/admin/siren', requireAdmin, (_req, res) => {
+        res.json({ siren: sirenSettings() });
+    });
+
+    app.put(
+        '/api/admin/siren',
+        requireAdmin,
+        handle(async (req, res) => {
+            const { siren, errors } = normalizeSiren(req.body || {});
+            if (errors.length) throw new ApiError(400, errors[0], { errors });
+            const saved = store.setSetting('siren', siren);
+            log.info(`Sirene ${saved.enabled ? 'eingeschaltet' : 'ausgeschaltet'} (Event ${saved.event})`);
+            res.json({ siren: saved });
+        }),
+    );
+
+    // Probeton mit den Werten aus dem Formular, auch ungespeichert. Einmal, ohne Wiederholung
+    app.post(
+        '/api/admin/siren/test',
+        requireAdmin,
+        handle(async (req, res) => {
+            const { siren, errors } = normalizeSiren({ ...(req.body || {}), enabled: false });
+            if (!siren.homeyId) errors.unshift('Für den Probeton fehlt die Homey-ID.');
+            if (errors.length) throw new ApiError(400, errors[0], { errors });
+            const result = await ringSiren({ ...siren, repeat: 1 }, webhook);
+            if (!result.ok) {
+                log.warn(`Probeton der Sirene fehlgeschlagen (Status ${result.status || 'keine Antwort'})`);
+                throw new ApiError(502, `Homey hat nicht geantwortet (Status ${result.status || 'keine Antwort'}).`);
+            }
+            log.info(`Probeton der Sirene gesendet (Event ${siren.event})`);
+            res.json({ ok: true });
         }),
     );
 
