@@ -564,7 +564,8 @@ function rejoin() {
 // nicht klappt; der Raum bleibt dann mit Hinweis stehen.
 async function rejoinNow() {
     await teardown();
-    const response = await request('POST', '/api/join', { code: meeting.code, name: meeting.name });
+    // rejoin: Der Server soll für die Rückkehr nach einem Abbruch keinen Gong auslösen
+    const response = await request('POST', '/api/join', { code: meeting.code, name: meeting.name, rejoin: true });
 
     // Ist das Meeting vorbei oder voll, ist erneutes Beitreten zwecklos: zurück
     // zur Einstiegsseite mit Erklärung

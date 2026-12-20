@@ -1,6 +1,6 @@
 {
     "name": "meet",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "Videomeetings im Browser mit 6-stelliger Meeting-Zahl",
     "main": "server/index.js",
     "private": true,

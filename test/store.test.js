@@ -71,4 +71,16 @@ describe('MeetingStore', () => {
         fs.writeFileSync(file, JSON.stringify({ version: 1, meetings: [{ title: 'ohne Zahl' }, null, { code: '123456', startsAt: 'x' }] }));
         assert.deepEqual(new MeetingStore(file).load().all().map((meeting) => meeting.code), ['123456']);
     });
+
+    it('speichert Einstellungen neben den Meetings und lädt sie wieder', () => {
+        const file = newFile();
+        const store = new MeetingStore(file).load();
+        assert.deepEqual(store.getSetting('siren'), {});
+        store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(20)));
+        store.setSetting('siren', { enabled: true, homeyId: 'abc' });
+
+        const reloaded = new MeetingStore(file).load();
+        assert.deepEqual(reloaded.getSetting('siren'), { enabled: true, homeyId: 'abc' });
+        assert.equal(reloaded.all().length, 1);
+    });
 });

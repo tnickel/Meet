@@ -32,6 +32,12 @@ const windowEnd = $('#window-end');
 const windowHinweis = $('#window-hinweis');
 const windowMessage = $('#window-message');
 const windowSave = $('#window-save');
+// Die Karte „Sirene"
+const sirenForm = $('#siren-form');
+const sirenMessage = $('#siren-message');
+const sirenNote = $('#siren-note');
+const sirenSave = $('#siren-save');
+const sirenTest = $('#siren-test');
 
 let currentLink = '';
 let maxParticipants = 0;
@@ -82,6 +88,7 @@ function showDashboard(signedIn) {
         return;
     }
     loadMeetings();
+    loadSiren();
 }
 
 function setText(element, message) {
@@ -409,3 +416,60 @@ function renderRow(meeting) {
     );
     return row;
 }
+
+// ─── Sirene (Homey) ─────────────────────────────────────────────────────────
+
+// Die Werte des Formulars, so wie der Server sie erwartet
+function sirenValues() {
+    return {
+        enabled: $('#siren-enabled').checked,
+        homeyId: $('#siren-homey-id').value,
+        event: $('#siren-event').value,
+        tag: $('#siren-tag').value,
+        repeat: $('#siren-repeat').value,
+        cooldownSeconds: $('#siren-cooldown').value,
+    };
+}
+
+// Trägt die gespeicherten Werte ins Formular ein
+function showSiren(siren) {
+    $('#siren-enabled').checked = siren.enabled;
+    $('#siren-homey-id').value = siren.homeyId;
+    $('#siren-event').value = siren.event;
+    $('#siren-tag').value = siren.tag;
+    $('#siren-repeat').value = String(siren.repeat);
+    $('#siren-cooldown').value = String(siren.cooldownSeconds);
+}
+
+async function loadSiren() {
+    const response = await request('GET', '/api/admin/siren');
+    if (response.status === 401) return showDashboard(false);
+    if (!response.ok) return setText(sirenMessage, 'Die Einstellungen der Sirene konnten nicht geladen werden.');
+    setText(sirenMessage, null);
+    showSiren(response.data.siren);
+}
+
+sirenForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    sirenSave.disabled = true;
+    setText(sirenMessage, null);
+    setText(sirenNote, null);
+    const response = await request('PUT', '/api/admin/siren', sirenValues());
+    sirenSave.disabled = false;
+    if (response.status === 401) return showDashboard(false);
+    if (!response.ok) return setText(sirenMessage, response.data?.error || 'Die Einstellungen konnten nicht gespeichert werden.');
+    showSiren(response.data.siren);
+    setText(sirenNote, response.data.siren.enabled ? 'Gespeichert: Die Sirene ist eingeschaltet.' : 'Gespeichert: Die Sirene ist ausgeschaltet.');
+});
+
+// Probeton mit den Werten, die gerade im Formular stehen (auch ungespeichert)
+sirenTest.addEventListener('click', async () => {
+    sirenTest.disabled = true;
+    setText(sirenMessage, null);
+    setText(sirenNote, null);
+    const response = await request('POST', '/api/admin/siren/test', sirenValues());
+    sirenTest.disabled = false;
+    if (response.status === 401) return showDashboard(false);
+    if (!response.ok) return setText(sirenMessage, response.data?.error || 'Der Probeton ließ sich nicht senden.');
+    setText(sirenNote, 'Probeton gesendet.');
+});

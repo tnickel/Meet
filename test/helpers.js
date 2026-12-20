@@ -137,9 +137,25 @@ export function meetingData(code, startsAt, endsAt, extra = {}) {
 
 // Startet die App auf einem freien Port. Die Zeit steht in clock.now und lässt sich
 // von Test zu Test verschieben.
-export async function startTestServer({ config = testConfig(), livekit = new FakeLiveKit(), store = newStore(), log = silentLog } = {}) {
+// Der Webhook der Sirene ruft in Tests nie hinaus: Die Aufrufe landen in webhook.calls
+export function fakeWebhook(status = 200) {
+    const webhook = async (url) => {
+        webhook.calls.push(url);
+        return { ok: status >= 200 && status < 300, status };
+    };
+    webhook.calls = [];
+    return webhook;
+}
+
+export async function startTestServer({
+    config = testConfig(),
+    livekit = new FakeLiveKit(),
+    store = newStore(),
+    log = silentLog,
+    webhook = fakeWebhook(),
+} = {}) {
     const clock = { now: BASE_TIME };
-    const app = createApp({ config, store, livekit, now: () => clock.now, log });
+    const app = createApp({ config, store, livekit, now: () => clock.now, log, webhook, sirenPauseMs: 0 });
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -164,5 +180,5 @@ export async function startTestServer({ config = testConfig(), livekit = new Fak
     const login = () => call('POST', '/api/admin/login', { body: { username: 'admin', password: ADMIN_PASSWORD } });
     const close = () => new Promise((resolve) => server.close(resolve));
 
-    return { call, login, close, clock, store, livekit, origin, config, get cookie() { return cookie; } };
+    return { call, login, close, clock, store, livekit, webhook, origin, config, get cookie() { return cookie; } };
 }

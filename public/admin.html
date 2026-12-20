@@ -115,6 +115,51 @@
                 </div>
                 <p class="empty" id="meetings-empty">Noch keine Meetings angelegt.</p>
             </section>
+
+            <!-- Sirene über den Homey-Webhook: Gong, wenn jemand ein laufendes Meeting betritt
+                 (admin.js lädt und speichert die Werte, server/app.js ruft den Webhook) -->
+            <section class="card">
+                <h2>Sirene</h2>
+                <p class="lead">Ein kurzer Ton über Homey, wenn jemand ein laufendes Meeting betritt.</p>
+                <form id="siren-form">
+                    <label class="check"><input type="checkbox" id="siren-enabled">Sirene beim Beitritt einschalten</label>
+                    <label class="field">
+                        <span class="field-label">Homey-ID</span>
+                        <input class="input" id="siren-homey-id" maxlength="64" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">
+                        <span class="field-label">Event <span class="muted">(je Ton ein Flow in Homey)</span></span>
+                        <input class="input" id="siren-event" maxlength="64" placeholder="meet_gong" list="siren-events" spellcheck="false">
+                        <datalist id="siren-events">
+                            <option value="meet_gong"></option>
+                            <option value="meet_klingel"></option>
+                            <option value="sirene_an"></option>
+                        </datalist>
+                    </label>
+                    <label class="field">
+                        <span class="field-label">Ton als Tag <span class="muted">(optional, im Flow als „tag")</span></span>
+                        <input class="input" id="siren-tag" maxlength="60" placeholder="z. B. gong" spellcheck="false">
+                    </label>
+                    <div class="field-list">
+                        <label class="field">
+                            <span class="field-label">Wiederholungen</span>
+                            <input class="input" id="siren-repeat" type="number" min="1" max="5" step="1">
+                        </label>
+                        <label class="field">
+                            <span class="field-label">Ruhe nach einem Gong <span class="muted">(Sekunden)</span></span>
+                            <input class="input" id="siren-cooldown" type="number" min="0" max="3600" step="1">
+                        </label>
+                    </div>
+                    <p class="message" id="siren-message" role="alert" hidden></p>
+                    <p class="lead" id="siren-note" role="status" hidden></p>
+                    <div class="result-actions">
+                        <button class="btn btn-primary" type="submit" id="siren-save">Speichern</button>
+                        <button class="btn btn-secondary" type="button" id="siren-test">
+                            <span data-icon="volume"></span><span>Probeton</span>
+                        </button>
+                    </div>
+                </form>
+            </section>
         </div>
     </main>
 

@@ -1218,7 +1218,8 @@ kbd {
     max-width: none;
 }
 
-form#create-form {
+form#create-form,
+form#siren-form {
     display: flex;
     flex-direction: column;
     gap: 0.9rem;

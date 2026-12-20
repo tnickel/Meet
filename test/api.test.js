@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { createApp } from '../server/app.js';
 import { MeetingStore } from '../server/store.js';
-import { ADMIN_PASSWORD, BASE_TIME, FakeLiveKit, captureLog, meetingData, minutesFromNow, newStore, startTestServer, testConfig } from './helpers.js';
+import { ADMIN_PASSWORD, BASE_TIME, FakeLiveKit, captureLog, fakeWebhook, meetingData, minutesFromNow, newStore, startTestServer, testConfig } from './helpers.js';
 
 const servers = [];
 async function start(options) {
@@ -1115,5 +1115,88 @@ describe('Admin: Begrenzungen', () => {
         });
         assert.equal(response.status, 400);
         assert.match(response.body.error, /Anfang und Ende/);
+    });
+});
+
+describe('Sirene beim Beitritt (Homey)', () => {
+    const join = (running, body) => running.call('POST', '/api/join', { body, keepCookie: false });
+    const active = (running) => running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+    const sirene = { enabled: true, homeyId: 'abc123', event: 'meet_gong', tag: 'gong', repeat: 2, cooldownSeconds: 30 };
+    // Der Webhook läuft nach der Antwort: kurz warten, bis er durch ist
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('ist ab Werk aus und klingelt dann nicht', async () => {
+        const running = await signedIn();
+        active(running);
+        const response = await running.call('GET', '/api/admin/siren');
+        assert.equal(response.status, 200);
+        assert.equal(response.body.siren.enabled, false);
+        assert.equal(response.body.siren.event, 'meet_gong');
+        assert.equal((await join(running, { code: '123456', name: 'Anna' })).status, 200);
+        await settle();
+        assert.deepEqual(running.webhook.calls, []);
+    });
+
+    it('speichert die Einstellungen und klingelt beim Beitritt, mit Ruhezeit danach', async () => {
+        const running = await signedIn();
+        active(running);
+        const saved = await running.call('PUT', '/api/admin/siren', { body: sirene });
+        assert.equal(saved.status, 200);
+        assert.deepEqual(saved.body.siren, sirene);
+        assert.deepEqual(running.store.getSetting('siren'), sirene);
+
+        await join(running, { code: '123456', name: 'Anna' });
+        await settle();
+        assert.deepEqual(running.webhook.calls, [
+            'https://webhook.homey.app/abc123/meet_gong?tag=gong',
+            'https://webhook.homey.app/abc123/meet_gong?tag=gong',
+        ]);
+
+        // Innerhalb der Ruhezeit kein weiterer Gong, danach wieder
+        running.clock.now += 10_000;
+        await join(running, { code: '123456', name: 'Bert' });
+        await settle();
+        assert.equal(running.webhook.calls.length, 2);
+        running.clock.now += 30_000;
+        await join(running, { code: '123456', name: 'Clara' });
+        await settle();
+        assert.equal(running.webhook.calls.length, 4);
+    });
+
+    it('klingelt nicht bei der Rückkehr nach einem Verbindungsabbruch', async () => {
+        const running = await signedIn();
+        active(running);
+        await running.call('PUT', '/api/admin/siren', { body: { ...sirene, cooldownSeconds: 0 } });
+        assert.equal((await join(running, { code: '123456', name: 'Anna', rejoin: true })).status, 200);
+        await settle();
+        assert.deepEqual(running.webhook.calls, []);
+    });
+
+    it('lehnt ungültige Werte ab und verlangt zum Einschalten die Homey-ID', async () => {
+        const running = await signedIn();
+        const missing = await running.call('PUT', '/api/admin/siren', { body: { enabled: true } });
+        assert.equal(missing.status, 400);
+        const bad = await running.call('PUT', '/api/admin/siren', { body: { homeyId: 'abc/../x', event: 'meet_gong' } });
+        assert.equal(bad.status, 400);
+        const badEvent = await running.call('PUT', '/api/admin/siren', { body: { homeyId: 'abc', event: 'a b' } });
+        assert.equal(badEvent.status, 400);
+    });
+
+    it('schützt die Einstellungen vor Unangemeldeten', async () => {
+        const running = await start();
+        assert.equal((await running.call('GET', '/api/admin/siren')).status, 401);
+        assert.equal((await running.call('PUT', '/api/admin/siren', { body: sirene })).status, 401);
+        assert.equal((await running.call('POST', '/api/admin/siren/test', { body: sirene })).status, 401);
+    });
+
+    it('sendet einen Probeton einmal und meldet, wenn Homey nicht antwortet', async () => {
+        const running = await signedIn();
+        const ok = await running.call('POST', '/api/admin/siren/test', { body: { ...sirene, tag: '' } });
+        assert.equal(ok.status, 200);
+        assert.deepEqual(running.webhook.calls, ['https://webhook.homey.app/abc123/meet_gong']);
+
+        const failing = await signedIn({ webhook: fakeWebhook(500) });
+        const response = await failing.call('POST', '/api/admin/siren/test', { body: sirene });
+        assert.equal(response.status, 502);
     });
 });
