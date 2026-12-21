@@ -346,8 +346,10 @@ die Schaltflächen nur ihr Symbol; Daraufzeigen mit der Maus nennt den Namen.
 
 ![Chat im Meeting](bilder/meeting-chat.png)
 
-Der Chat geht immer an alle. Nachrichten werden nirgends gespeichert und sind weg, sobald
-du das Meeting verlässt.
+Der Chat geht immer an alle. Wer das Meeting verlässt und wiederkommt, bekommt den
+bisherigen Verlauf von den anderen zurück. Auch wer neu dazukommt, sieht, was vorher
+geschrieben wurde (höchstens die letzten 500 Nachrichten). Auf dem Server wird nichts
+gespeichert: Haben alle das Meeting verlassen, ist der Chat weg.
 
 **Allein im Raum:** Bis jemand dazukommt, steht unter dem Bild „Du bist noch allein im
 Raum. Andere treten mit diesem Link bei:". „Link kopieren" legt den Einladungslink in die
@@ -598,7 +600,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Geplante, laufende und permanente Meetings zusammen | höchstens 50 | `server/config.js` (`limits`) |
 | Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert. Eine Ausnahme: Wer vor dem Anfang eines Meetings anklopft, wird bei diesem Meeting festgehalten – höchstens zehn Namen mit erster und letzter Uhrzeit und Zahl der Versuche, dazu die Gesamtzahl der Versuche. Sichtbar nur in der Verwaltung und im Protokoll, weg mit dem Meeting | `EARLY_VISITOR_LIMIT` in `server/meetings.js` (`recordEarlyVisit`) |
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
-| Chat | bis 500 Zeichen je Nachricht, wird nicht gespeichert | – |
+| Chat | bis 500 Zeichen je Nachricht. Der Verlauf liegt nur in den Browsern der Anwesenden; wer dazu- oder zurückkommt, bekommt von ihnen die letzten 500 Nachrichten. Weg, sobald alle gegangen sind | `src/client/chat.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
 | Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |

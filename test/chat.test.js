@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CHAT_MAX_LENGTH, CHAT_TOPIC, cleanChatText, createUnread, decodeChatMessage, encodeChatMessage } from '../src/client/chat.js';
+import {
+    CHAT_HISTORY_MAX,
+    CHAT_HISTORY_TOPIC,
+    CHAT_MAX_LENGTH,
+    CHAT_TOPIC,
+    cleanChatText,
+    createChatLog,
+    createUnread,
+    decodeChatHistory,
+    decodeChatMessage,
+    encodeChatHistory,
+    encodeChatMessage,
+    encodeHistoryRequest,
+} from '../src/client/chat.js';
 
 describe('Chatnachrichten', () => {
     it('säubert den Text und kürzt nach Zeichen', () => {
@@ -15,9 +28,12 @@ describe('Chatnachrichten', () => {
     });
 
     it('packt eine Nachricht und liest sie wieder aus', () => {
-        const payload = encodeChatMessage('Bis gleich ☕');
+        const payload = encodeChatMessage('Bis gleich ☕', 'a-1');
         assert.equal(payload instanceof Uint8Array, true);
-        assert.deepEqual(decodeChatMessage(payload), { text: 'Bis gleich ☕' });
+        assert.deepEqual(decodeChatMessage(payload), { id: 'a-1', text: 'Bis gleich ☕' });
+        // Ohne brauchbare Kennung (ältere Fassung der Seite) kommt der Text trotzdem an
+        assert.deepEqual(decodeChatMessage(encodeChatMessage('Hallo')), { id: null, text: 'Hallo' });
+        assert.deepEqual(decodeChatMessage(encodeChatMessage('Hallo', '<b>')), { id: null, text: 'Hallo' });
         // Das Paket trägt das Thema auch im Inhalt
         assert.equal(JSON.parse(new TextDecoder().decode(payload)).t, CHAT_TOPIC);
     });
@@ -45,5 +61,90 @@ describe('Chatnachrichten', () => {
         assert.equal(unread.count, 2);
         unread.reset();
         assert.equal(unread.count, 0);
+    });
+});
+
+describe('Chatverlauf für alle, die dazu- oder zurückkommen', () => {
+    const entry = (id, text = `Text ${id}`) => ({ id, name: 'Anna', text });
+    const ids = (log) => log.messages.map((message) => message.id).join();
+    const send = (from, to) => {
+        for (const packet of encodeChatHistory(from.messages)) to.merge(decodeChatHistory(packet));
+    };
+    const logWith = (...list) => {
+        const log = createChatLog();
+        for (const id of list) log.add(entry(id));
+        return log;
+    };
+
+    it('überträgt den Verlauf vollständig und in der Reihenfolge', () => {
+        const back = createChatLog();
+        send(logWith('a', 'b', 'c'), back);
+        assert.deepEqual(back.messages, [entry('a'), entry('b'), entry('c')]);
+    });
+
+    it('zeigt nichts doppelt, wenn mehrere den Verlauf schicken', () => {
+        const back = createChatLog();
+        send(logWith('a', 'b', 'c'), back);
+        send(logWith('b', 'c'), back);
+        send(logWith('a', 'b', 'c'), back);
+        assert.equal(ids(back), 'a,b,c');
+        assert.equal(back.add(entry('b')), false);
+    });
+
+    it('stellt den Verlauf vor Nachrichten, die schon eingetroffen sind, und füllt Lücken', () => {
+        const back = logWith('d');
+        send(logWith('a', 'b', 'c'), back);
+        assert.equal(ids(back), 'a,b,c,d');
+        const gap = logWith('a', 'd');
+        send(logWith('a', 'b', 'c', 'd'), gap);
+        assert.equal(ids(gap), 'a,b,c,d');
+    });
+
+    it('teilt einen langen Verlauf auf Pakete auf, die in die Leitung passen', () => {
+        const long = createChatLog();
+        for (let i = 0; i < 60; i += 1) long.add(entry(`n${i}`, '😀'.repeat(500)));
+        const packets = encodeChatHistory(long.messages);
+        assert.ok(packets.length > 1);
+        assert.ok(packets.every((packet) => packet.length < 15_000));
+        const back = logWith('neu');
+        send(long, back);
+        assert.equal(ids(back), `${ids(long)},neu`);
+    });
+
+    it('schickt höchstens die neuesten Nachrichten und keine ohne Kennung', () => {
+        const log = createChatLog();
+        for (let i = 0; i < CHAT_HISTORY_MAX + 3; i += 1) log.add(entry(`n${i}`));
+        log.add({ id: null, name: 'Alt', text: 'ohne Kennung' });
+        const back = createChatLog();
+        send(log, back);
+        assert.equal(back.messages.length, CHAT_HISTORY_MAX);
+        assert.equal(back.messages[0].id, 'n3');
+    });
+
+    it('antwortet auch ohne Verlauf, damit niemand weiter fragt', () => {
+        const packets = encodeChatHistory([]);
+        assert.equal(packets.length, 1);
+        assert.deepEqual(decodeChatHistory(packets[0]), { after: null, messages: [] });
+        assert.deepEqual(decodeChatHistory(encodeHistoryRequest()), { ask: true });
+    });
+
+    it('überliest Unbrauchbares und kürzt, was zu lang ist', () => {
+        const packet = (content) => new TextEncoder().encode(JSON.stringify(content));
+        assert.equal(decodeChatHistory(undefined), null);
+        assert.equal(decodeChatHistory(encodeChatMessage('Hallo', 'a')), null);
+        assert.equal(decodeChatHistory(packet({ t: CHAT_HISTORY_TOPIC, messages: 'x' })), null);
+        const { messages } = decodeChatHistory(
+            packet({ t: CHAT_HISTORY_TOPIC, messages: [null, { id: 'a' }, { id: '<b>', text: 'x' }, { id: 'c', name: 'n'.repeat(90), text: 'y'.repeat(900) }, { id: 'd', text: 'z' }] }),
+        );
+        assert.deepEqual(messages, [
+            { id: 'c', name: 'n'.repeat(40), text: 'y'.repeat(CHAT_MAX_LENGTH) },
+            { id: 'd', name: 'Gast', text: 'z' },
+        ]);
+    });
+
+    it('ist nach dem Leeren weg', () => {
+        const log = logWith('a');
+        log.clear();
+        assert.equal(log.messages.length, 0);
     });
 });

@@ -6,7 +6,18 @@ import { fitStrip, fitTiles } from './tiles.js';
 import { createCopier } from './copy.js';
 import { HELP, SHORTCUTS, keyLabel, matchShortcut } from './shortcuts.js';
 import { createLevelMeter, decibels, meterShare } from './level.js';
-import { CHAT_TOPIC, cleanChatText, createUnread, decodeChatMessage, encodeChatMessage } from './chat.js';
+import {
+    CHAT_HISTORY_TOPIC,
+    CHAT_TOPIC,
+    cleanChatText,
+    createChatLog,
+    createUnread,
+    decodeChatHistory,
+    decodeChatMessage,
+    encodeChatHistory,
+    encodeChatMessage,
+    encodeHistoryRequest,
+} from './chat.js';
 import { connectErrorMessage, joinErrorMessage, meetingStatusText } from './messages.js';
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from './rejoin.js';
 import { deviceOptions } from './devices.js';
@@ -186,6 +197,19 @@ let leaving = false;
 let clockTimer = null;
 // Nachrichten, die eingetroffen sind, während der Chat geschlossen war
 const unread = createUnread();
+// Der Chat dieses Meetings. Wer dazu- oder zurückkommt, bekommt ihn von den anderen
+const chatLog = createChatLog();
+// Hat schon jemand auf die Frage nach dem Verlauf geantwortet?
+let historyAnswered = false;
+// So oft und in diesem Abstand fragt die Seite danach, bis jemand antwortet
+const HISTORY_ATTEMPTS = 4;
+const HISTORY_RETRY_MS = 2000;
+// Nach einem Abriss bleibt der eigene Verlauf so lange gültig. War das Gerät länger weg
+// (etwa im Ruhezustand), zählt nur noch, was die anderen im Meeting haben: Sonst brächte
+// es einen alten Chat zurück, obwohl inzwischen alle gegangen waren
+const CHAT_KEEP_MS = 10 * 60_000;
+// Wann die Verbindung zuletzt stand
+let chatSeenAt = 0;
 // Bisherige automatische Versuche, nach einem Abriss erneut beizutreten
 let autoRejoins = 0;
 let connectionTimer = null;
@@ -256,6 +280,7 @@ async function enterRoom(session, onConnectError = handleConnectError) {
     updateClock();
     lastStats = null;
     connection.reset();
+    chatSeenAt = Date.now();
     clearInterval(connectionTimer);
     sampleConnection();
     connectionTimer = setInterval(sampleConnection, CONNECTION_INTERVAL_MS);
@@ -264,6 +289,8 @@ async function enterRoom(session, onConnectError = handleConnectError) {
     for (const participant of room.remoteParticipants.values()) addTile(participant);
     syncPeople();
 
+    // Nicht darauf warten: Kamera und Mikrofon sollen sofort angehen
+    syncChatHistory(current);
     await publishDevices();
     fillDeviceSelects();
     // Ein beim letzten Mal gewählter Hintergrund gilt auch hier wieder
@@ -430,6 +457,7 @@ function bindRoomEvents(current) {
     on(RoomEvent.RoomMetadataChanged, applyRoomEnd);
     on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
         if (topic === CHAT_TOPIC) receiveChatMessage(payload, participant);
+        else if (topic === CHAT_HISTORY_TOPIC) receiveChatHistory(payload, participant);
     });
     // Bereits beim Ausfall der Steuerverbindung Bescheid geben, nicht erst wenn
     // auch Ton oder Bild abreißen
@@ -500,8 +528,9 @@ async function handleDisconnected(reason, current) {
 
 // ─── Trennen und erneuter Beitritt ──────────────────────────────────────────
 
-// Baut den Raum ab, ohne die Ansicht zu wechseln
-async function teardown() {
+// Baut den Raum ab, ohne die Ansicht zu wechseln. keepChat: Der Chat bleibt stehen, weil
+// es nach einem Abriss gleich im selben Meeting weitergeht
+async function teardown({ keepChat = false } = {}) {
     clearInterval(clockTimer);
     clearInterval(connectionTimer);
     lastStats = null;
@@ -529,9 +558,7 @@ async function teardown() {
     }
     for (const tile of tiles.values()) tile.slot.remove();
     tiles.clear();
-    chatMessages.replaceChildren();
-    unread.reset();
-    updateChatBadge();
+    if (!keepChat) clearChat();
     hideBanner();
     hideOverlay();
     if (settingsDialog.open) settingsDialog.close();
@@ -572,7 +599,8 @@ function rejoin() {
 // Holt ein neues Token und betritt das Meeting erneut. Liefert false, wenn das
 // nicht klappt; der Raum bleibt dann mit Hinweis stehen.
 async function rejoinNow() {
-    await teardown();
+    forgetStaleChat();
+    await teardown({ keepChat: true });
     // rejoin: Der Server soll für die Rückkehr nach einem Abbruch keinen Gong auslösen
     const response = await request('POST', '/api/join', { code: meeting.code, name: meeting.name, rejoin: true });
 
@@ -580,6 +608,7 @@ async function rejoinNow() {
     // zur Einstiegsseite mit Erklärung
     const final = [403, 404, 409, 410].includes(response.status);
     if (!response.ok && final) {
+        clearChat();
         showRoom(false);
         showJoinError(joinErrorMessage(response));
         return false;
@@ -1021,8 +1050,9 @@ chatEl.querySelector('#chat-form').addEventListener('submit', async (event) => {
     if (!text || !room) return;
     chatInput.value = '';
     try {
-        await local().publishData(encodeChatMessage(text), { reliable: true, topic: CHAT_TOPIC });
-        appendChatMessage(meeting.name, text, true);
+        const message = { id: newChatId(), name: meeting.name, text };
+        await local().publishData(encodeChatMessage(text, message.id), { reliable: true, topic: CHAT_TOPIC });
+        if (chatLog.add(message)) appendChatMessage(message.name, text, true);
     } catch {
         // Der Text ist nicht verloren: er steht wieder im Feld
         if (chatInput.value === '') chatInput.value = text;
@@ -1035,6 +1065,8 @@ function receiveChatMessage(payload, participant) {
     if (!message) return;
 
     const sender = participant?.name || 'Gast';
+    // Schon mit dem Verlauf gekommen?
+    if (!chatLog.add({ id: message.id, name: sender, text: message.text })) return;
     appendChatMessage(sender, message.text, false);
     if (chatEl.hidden) {
         unread.add();
@@ -1042,6 +1074,88 @@ function receiveChatMessage(payload, participant) {
         // Für Vorlesegeräte: die Zahl allein im Zähler wird nicht vorgelesen
         chatHint.textContent = `Neue Nachricht von ${sender}: ${message.text}`;
     }
+}
+
+const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+// Kennzeichen dieses Tabs. Damit beginnt die Kennung jeder eigenen Nachricht: So stehen sie
+// auch nach dem Wiederkommen und nach dem Neuladen der Seite als eigene da
+const chatOwner = (() => {
+    const fresh = randomId();
+    try {
+        const stored = sessionStorage.getItem('meet:chat-kennzeichen');
+        if (/^[0-9a-f]{16}$/.test(stored ?? '')) return stored;
+        sessionStorage.setItem('meet:chat-kennzeichen', fresh);
+    } catch {
+        // Ohne Speicher gilt es bis zum Neuladen
+    }
+    return fresh;
+})();
+
+const newChatId = () => `${chatOwner}-${randomId()}`;
+
+// Gleicht den Chat nach dem Betreten mit den anderen ab. Wer nach einem Abriss zurückkommt,
+// gibt zuerst weiter, was er selbst noch hat: Vielleicht waren die anderen inzwischen
+// draußen. Dann fragt er nach dem, was ihm fehlt. Die Frage kann verloren gehen, solange
+// die Leitungen noch im Aufbau sind, deshalb wird sie wiederholt
+async function syncChatHistory(current) {
+    historyAnswered = false;
+    if (chatLog.messages.length) await sendChatHistory(current);
+    for (let attempt = 0; attempt < HISTORY_ATTEMPTS; attempt += 1) {
+        if (room !== current || historyAnswered || current.remoteParticipants.size === 0) return;
+        try {
+            await current.localParticipant.publishData(encodeHistoryRequest(), { reliable: true, topic: CHAT_HISTORY_TOPIC });
+        } catch {
+            // Beim nächsten Versuch
+        }
+        await new Promise((resolve) => setTimeout(resolve, HISTORY_RETRY_MS));
+    }
+}
+
+// Schickt den Verlauf an eine Person, ohne Angabe an alle
+async function sendChatHistory(current, identity) {
+    const options = { reliable: true, topic: CHAT_HISTORY_TOPIC, ...(identity ? { destinationIdentities: [identity] } : {}) };
+    try {
+        for (const packet of encodeChatHistory(chatLog.messages)) {
+            if (room !== current) return;
+            await current.localParticipant.publishData(packet, options);
+        }
+    } catch {
+        // Die andere Seite fragt noch einmal, und andere im Meeting antworten auch
+    }
+}
+
+function receiveChatHistory(payload, participant) {
+    const packet = decodeChatHistory(payload);
+    if (!packet) return;
+    if (packet.ask) {
+        sendChatHistory(room, participant?.identity);
+        return;
+    }
+    historyAnswered = true;
+    // Der Verlauf zählt nicht als ungelesen: Der Zähler steht für das, was neu geschrieben wird
+    if (chatLog.merge(packet) > 0) renderChat();
+}
+
+// Baut die Liste neu auf, wenn Nachrichten in ihrer Mitte dazukamen
+function renderChat() {
+    chatMessages.replaceChildren();
+    for (const { id, name, text } of chatLog.messages) appendChatMessage(name, text, Boolean(id?.startsWith(`${chatOwner}-`)));
+}
+
+function clearChat() {
+    chatLog.clear();
+    chatMessages.replaceChildren();
+    unread.reset();
+    updateChatBadge();
+}
+
+// Verwirft den eigenen Verlauf, wenn die Verbindung zu lange weg war (siehe CHAT_KEEP_MS).
+// Liefert, ob es so war
+function forgetStaleChat() {
+    if (Date.now() - chatSeenAt <= CHAT_KEEP_MS) return false;
+    clearChat();
+    return true;
 }
 
 function setChatOpen(open) {
@@ -1538,6 +1652,10 @@ async function sampleConnection() {
     const current = room;
     // Getrennt oder beim Wiederverbinden: rot, ohne Zahl
     if (!current || current.state !== 'connected') return connection.offline();
+    // Im Ruhezustand des Geräts steht auch diese Messung still: Die Lücke fällt hier auf
+    const chatStale = forgetStaleChat();
+    chatSeenAt = Date.now();
+    if (chatStale) syncChatHistory(current);
 
     const report = await connectionStats().catch(() => null);
     if (room !== current) return;
