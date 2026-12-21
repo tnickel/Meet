@@ -368,6 +368,11 @@ export async function run({ env, t, check }) {
     await inRoom(b);
     await b.waitFor(`document.querySelectorAll('#tiles .tile').length === 2`);
     await a.waitFor(`document.querySelectorAll('#tiles .tile').length === 2`, { label: 'Ben ist zurück' });
+    const chatOn = (page) => page.evaluate(`[...document.querySelectorAll('#chat-messages .chat-message')].map((el) => (el.classList.contains('own') ? 'eigene ' : '') + el.querySelector('.chat-sender').textContent + ': ' + el.querySelector('p').textContent.slice(0, 20)).join(' | ')`);
+    const chatOfBen = `eigene Ben: Hallo aus Berlin! | Anna: ${'x'.repeat(20)}`;
+    await b.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length >= 2`, { label: 'Ben: der Chatverlauf ist wieder da' }).catch(() => {});
+    check('erneutes Beitreten: der Chatverlauf ist wieder da, die eigene Nachricht als eigene', (await chatOn(b)) === chatOfBen, await chatOn(b));
+    check('erneutes Beitreten: der Verlauf zählt nicht als ungelesen', await b.evaluate(`document.getElementById('chat-badge').hidden`));
     check('erneutes Beitreten funktioniert', (await tilesOn(a)).join() === 'Anna,Ben');
     // Bens Bild ist wieder bei Anna angekommen, ehe seine Seite neu geladen wird. Lädt
     // jemand Hundertstelsekunden nach dem Beitritt neu, verwirft die Bibliothek bei den
@@ -398,7 +403,19 @@ export async function run({ env, t, check }) {
     await b.click('#join-button');
     await inRoom(b);
     check('nach dem Neuladen klappt der Beitritt mit einem Klick', (await inMeeting()) === 'Anna,Ben', await inMeeting());
+    await b.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length >= 2`, { label: 'Ben: der Chatverlauf nach dem Neuladen' }).catch(() => {});
+    check('nach dem Neuladen ist der Chatverlauf wieder da', (await chatOn(b)) === chatOfBen, await chatOn(b));
+
+    // Der Verlauf geht von Hand zu Hand: Anna geht, Ben hält ihn, Anna bekommt ihn zurück
+    await t.close(anna);
+    const back = await t.enter('Anna', meeting.code);
+    await back.page.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length >= 2`, { label: 'Anna: der Chatverlauf in neuem Browser' }).catch(() => {});
+    check('wer den Verlauf selbst nur bekommen hat, gibt ihn weiter', (await chatOn(back.page)) === `Ben: Hallo aus Berlin! | Anna: ${'x'.repeat(20)}`, await chatOn(back.page));
 
     await t.close(ben);
-    await t.close(anna);
+    await t.close(back);
+    const later = await t.enter('Ben', meeting.code);
+    await sleep(2500);
+    check('waren alle draußen, ist der Chat leer', (await chatOn(later.page)) === '', await chatOn(later.page));
+    await t.close(later);
 }
