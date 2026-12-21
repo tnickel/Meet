@@ -184,6 +184,7 @@ export async function run({ env, t, check }) {
     await page.evaluate('window.scrollTo(0, 0)');
     check('die Verwaltung bleibt beim Öffnen im ersten Tab', (await visible('#dashboard')) && (await page.evaluate('location.pathname')) === '/admin');
 
+    await page.evaluate(`document.getElementById('copy-button').scrollIntoView({ block: 'center' })`);
     await page.click('#copy-button');
     await sleep(400);
     const copied = await page.evaluate(`document.getElementById('copy-button').textContent`);
@@ -213,7 +214,7 @@ export async function run({ env, t, check }) {
     const opened = await page.evaluate(`({ anfangFest: document.getElementById('window-start').disabled, hinweis: document.getElementById('window-hinweis').textContent, felder: [document.getElementById('window-start').value.length, document.getElementById('window-end').value.length] })`);
     check(
         'Zeitraum ändern: das Fenster zeigt den laufenden Zeitraum, der Anfang eines laufenden Meetings steht fest',
-        opened.anfangFest === true && opened.felder.every((length) => length === 16) && opened.hinweis === 'Das Meeting läuft. Es lässt sich verlängern oder früher enden.',
+        opened.anfangFest === true && opened.felder.every((length) => length === 16) && opened.hinweis === 'Das Meeting läuft. Das Ende lässt sich verschieben. Ist dann noch jemand drin, läuft es weiter.',
         JSON.stringify(opened),
     );
 
@@ -254,6 +255,27 @@ export async function run({ env, t, check }) {
     })()`);
     await page.waitFor(`!document.getElementById('create-message').hidden`, { label: 'Hinweis zum Zeitraum' });
     check('ein unsinniger Zeitraum wird erklärt', (await text('#create-message')) === 'Das Ende muss nach dem Anfang liegen.');
+
+    // ─── Permanentes Meeting ───
+    await page.evaluate(`document.getElementById('meeting-permanent').click()`);
+    check('permanent: Von und Bis verschwinden', !(await visible('#meeting-window')));
+    await page.type('#meeting-title', 'Familie');
+    await page.evaluate(`document.getElementById('create-button').scrollIntoView({ block: 'center' })`);
+    await page.click('#create-button');
+    await page.waitFor(`document.getElementById('result-code').textContent.length === 8`, { label: 'permanentes Meeting angelegt' });
+    const immer = await text('#result-code');
+    check('permanent: anlegen ergibt eine achtstellige Zahl ohne Zeitraum', /^\d{8}$/.test(immer) && (await text('#result-time')) === 'permanent, läuft nicht ab', immer);
+    const passt = await page.evaluate(`(() => { const el = document.getElementById('result-code'); return el.scrollWidth <= el.clientWidth; })()`);
+    check('permanent: die achtstellige Zahl passt in ihre Karte', passt);
+    await page.waitFor(`${row(immer)} !== undefined`, { label: 'permanentes Meeting in der Liste' });
+    check('permanent: die Zeile sagt „Permanent" und bietet nur „Beenden"', (await page.evaluate(`${row(immer)}.children[1].textContent + '|' + [...${row(immer)}.querySelectorAll('.row-actions button')].map((el) => el.textContent).join()`)) === 'Permanent|Beenden');
+    const familie = await t.enter('Oma', immer);
+    check('permanent: im Raum steht statt der Restzeit „Permanentes Meeting"', (await familie.page.evaluate(`document.querySelector('#room-time .time-left').textContent`)) === 'Permanentes Meeting');
+    await t.close(familie);
+    await page.evaluate(`${row(immer)}.querySelector('.btn-danger').click()`);
+    await page.waitFor(`${row(immer)} === undefined`, { label: 'permanentes Meeting beendet', timeout: 25_000 });
+    await page.evaluate(`document.getElementById('meeting-permanent').click()`);
+    check('permanent: ohne Häkchen sind Von und Bis wieder da', await visible('#meeting-window'));
 
     // Beenden fragt nach (confirm); der Test bejaht automatisch
     await page.evaluate(`${row(code)}.querySelector('.btn-danger').click()`);

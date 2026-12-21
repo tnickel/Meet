@@ -44,7 +44,14 @@ export class LiveKitService {
     }
 
     async countParticipants(code) {
-        const participants = await this.client.listParticipants(code);
+        let participants;
+        try {
+            participants = await this.client.listParticipants(code);
+        } catch (err) {
+            // Einen Raum, den es nicht (mehr) gibt, hat niemand betreten
+            if (isNotFound(err)) return 0;
+            throw err;
+        }
         return participants.filter((participant) => participant.state !== 'DISCONNECTED').length;
     }
 

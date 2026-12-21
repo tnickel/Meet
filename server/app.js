@@ -3,6 +3,8 @@ import path from 'node:path';
 import { rootDir } from './config.js';
 import {
     CODE_PATTERN,
+    CODE_DIGITS,
+    PERMANENT_CODE_DIGITS,
     statusOf,
     normalizeName,
     normalizeTitle,
@@ -219,6 +221,36 @@ export function createApp({
     // raten, kommen von einer Adresse in einer Minute nur sechs verschiedene durch. Die
     // Seite fragt ja immer nur ihre eine
     const statusVariety = new DistinctLimiter({ windowMs: 60_000, max: 6 });
+    // Beides begrenzt nur die einzelne Adresse. Wer mit vielen Adressen zugleich rät, läuft
+    // in diese Grenze: Sie zählt alle falschen Zahlen zusammen, aus Beitritten und
+    // Zustandsabfragen. Ist sie erreicht, sieht der Server bei keiner Zahl mehr nach, bis
+    // wieder Platz ist – auch nicht bei einer richtigen, sonst verriete die Antwort sie.
+    // Ausgenommen ist, wer von seiner Adresse aus schon nach einer richtigen Zahl fragte:
+    // Der kommt mit dieser Zahl weiter hinein, etwa nach einem Verbindungsabbruch
+    const wrongCodes = new RateLimiter({ windowMs: 60_000, max: config.limits.wrongCodesPerMinute });
+    const knownCodes = new Set();
+    // Sucht das Meeting zu einer Zahl. Eine unbekannte zählt (countMiss) als falsche. Wirft
+    // 429, solange die Grenze erreicht ist
+    const findMeeting = (code, ip, res, { countMiss = true } = {}) => {
+        const pair = `${addressKey(ip)} ${code}`;
+        const limit = wrongCodes.check(EVERYONE, now());
+        if (!limit.allowed && !knownCodes.has(pair)) {
+            res.set('Retry-After', String(limit.retryAfterSec));
+            warnAbout(ip, `Meeting-Zahl nicht geprüft: zu viele falsche Zahlen von allen Adressen zusammen (${ip})`);
+            throw new ApiError(429, 'Zu viele Versuche. Bitte kurz warten.');
+        }
+        const meeting = store.get(code);
+        if (meeting) {
+            if (knownCodes.size >= 10_000) knownCodes.clear();
+            knownCodes.add(pair);
+        } else if (countMiss) {
+            wrongCodes.hit(EVERYONE, now());
+            if (!wrongCodes.check(EVERYONE, now()).allowed) {
+                log.warn(`Meeting-Zahlen werden kurz nicht mehr geprüft: ${config.limits.wrongCodesPerMinute} falsche in einer Minute, alle Adressen zusammen`);
+            }
+        }
+        return meeting;
+    };
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
 
@@ -330,7 +362,8 @@ export function createApp({
                 throw new ApiError(429, 'Zu viele Versuche. Bitte kurz warten.');
             }
             // Der Titel und wer schon wartete, sieht nur die Verwaltung
-            const meeting = wellFormed ? store.get(code) : undefined;
+            // Fragt die Seite dieselbe falsche Zahl weiter ab, zählt sie nur einmal
+            const meeting = wellFormed ? findMeeting(code, ip, res, { countMiss: !variety.known }) : undefined;
             if (!meeting) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
             res.json({
                 meeting: { code, status: statusOf(meeting, now()), startsAt: meeting.startsAt, endsAt: meeting.endsAt },
@@ -353,10 +386,10 @@ export function createApp({
             const name = normalizeName(body.name, config.limits.nameMaxLength);
             if (!CODE_PATTERN.test(code) || !name) {
                 log.warn(`Beitritt abgelehnt: Name oder Meeting-Zahl fehlt bzw. ist ungültig (${ip})`);
-                throw new ApiError(400, 'Bitte Namen und die 6-stellige Meeting-Zahl eingeben.');
+                throw new ApiError(400, 'Bitte Namen und die 6- oder 8-stellige Meeting-Zahl eingeben.');
             }
 
-            const meeting = store.get(code);
+            const meeting = findMeeting(code, ip, res);
             if (!meeting) {
                 log.warn(`Beitritt abgelehnt: unbekannte Zahl (${ip})`);
                 throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
@@ -393,11 +426,15 @@ export function createApp({
                 if (participants >= maxParticipants) {
                     reject(403, `Dieses Meeting ist voll (maximal ${maxParticipants} Personen).`);
                 }
-                // Während der LiveKit-Anfragen kann die Zeit abgelaufen sein
+                // Während der LiveKit-Anfragen kann das Meeting beendet worden sein
                 const at = now();
-                if (statusOf(meeting, at) !== 'active') reject(410, 'Dieses Meeting ist beendet.');
+                const current = store.get(code);
+                if (!current || statusOf(current, at) !== 'active') reject(410, 'Dieses Meeting ist beendet.');
 
-                const remainingSeconds = Math.floor((Date.parse(meeting.endsAt) - at) / 1000);
+                // Ein permanentes Meeting hat kein Ende: Das Token gilt so lange wie üblich
+                const remainingSeconds = current.permanent
+                    ? limits.tokenTtlMaxSeconds
+                    : Math.floor((Date.parse(current.endsAt) - at) / 1000);
                 const token = await livekit.joinToken({
                     room: code,
                     identity: LiveKitService.newIdentity(),
@@ -414,7 +451,7 @@ export function createApp({
                 res.json({
                     url: config.livekit.publicUrl,
                     token,
-                    meeting: { code, endsAt: meeting.endsAt, maxParticipants },
+                    meeting: { code, endsAt: current.endsAt, maxParticipants },
                 });
             } catch (err) {
                 if (err instanceof ApiError) throw err;
@@ -566,7 +603,9 @@ export function createApp({
         handle(async (req, res) => {
             const at = now();
             const body = req.body || {};
-            const errors = validateWindow(body, at);
+            // Ein permanentes Meeting ist sofort offen und läuft nie ab. Es hat keinen Zeitraum
+            const permanent = body.permanent === true;
+            const errors = permanent ? [] : validateWindow(body, at);
             if (errors.length) throw new ApiError(400, errors[0], { errors });
 
             const open = store.all().filter((meeting) => statusOf(meeting, at) !== 'ended');
@@ -575,15 +614,23 @@ export function createApp({
             }
 
             // Vergebene Zahlen werden erst nach 30 Tagen wieder frei gegeben
-            const code = newCode((candidate) => Boolean(store.get(candidate)));
+            const code = newCode(
+                (candidate) => Boolean(store.get(candidate)),
+                undefined,
+                permanent ? PERMANENT_CODE_DIGITS : CODE_DIGITS,
+            );
             const meeting = store.add({
                 code,
                 title: normalizeTitle(body.title, config.limits.titleMaxLength),
-                startsAt: new Date(Date.parse(body.startsAt)).toISOString(),
-                endsAt: new Date(Date.parse(body.endsAt)).toISOString(),
+                ...(permanent
+                    ? { permanent: true, startsAt: new Date(at).toISOString() }
+                    : {
+                          startsAt: new Date(Date.parse(body.startsAt)).toISOString(),
+                          endsAt: new Date(Date.parse(body.endsAt)).toISOString(),
+                      }),
                 createdAt: isoNow(now),
             });
-            log.info(`Meeting ${code} angelegt`);
+            log.info(`Meeting ${code} angelegt${permanent ? ' (permanent)' : ''}`);
             res.status(201).json({ meeting: await withParticipants(meeting, at) });
         }),
     );
@@ -598,6 +645,7 @@ export function createApp({
             const meeting = CODE_PATTERN.test(req.params.code) ? store.get(req.params.code) : undefined;
             if (!meeting) throw new ApiError(404, 'Meeting nicht gefunden.');
             if (meeting.endedAt) throw new ApiError(409, 'Ein beendetes Meeting lässt sich nicht mehr ändern.');
+            if (meeting.permanent) throw new ApiError(409, 'Ein permanentes Meeting hat keinen Zeitraum.');
 
             const body = req.body || {};
             const errors = validateWindowChange(meeting, body, at);
@@ -618,6 +666,8 @@ export function createApp({
                 // Das Meeting läuft wieder oder beginnt später: Sein Raum war vielleicht
                 // geschlossen (die Zeit war abgelaufen), er gilt wieder als offen
                 closedAt: undefined,
+                // Mit dem neuen Ende ist es nicht mehr über der Zeit
+                overtime: undefined,
             });
             // Alle im Raum sollen das neue Ende erfahren. Klappt es nicht, steht es beim
             // nächsten Beitritt; die Verwaltung erfährt es (informed)
@@ -692,9 +742,9 @@ export function createApp({
 
     // ─── Seiten ──────────────────────────────────────────────
 
-    // /123456 zeigt die Einstiegsseite mit ausgefüllter Meeting-Zahl. Die Seiten (nicht
+    // /123456 (oder /12345678) zeigt die Einstiegsseite mit ausgefüllter Meeting-Zahl. Die Seiten (nicht
     // die Schnittstellen) nehmen den Schrägstrich am Ende und jede Schreibweise an.
-    app.get(/^\/\d{6}\/?$/i, (_req, res) => sendPage(res, 'index.html'));
+    app.get(/^\/(?:\d{6}|\d{8})\/?$/i, (_req, res) => sendPage(res, 'index.html'));
     app.get('/', (_req, res) => sendPage(res, 'index.html'));
     app.get(/^\/admin\/?$/i, (_req, res) => sendPage(res, 'admin.html'));
     app.use(express.static(publicDir, { index: false }));

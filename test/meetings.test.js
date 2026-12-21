@@ -33,6 +33,18 @@ describe('statusOf', () => {
         const ended = { ...meeting, endedAt: at(-5) };
         assert.equal(statusOf(ended, inMs(0)), 'ended');
     });
+
+    it('lässt ein Meeting über der Zeit weiterlaufen, bis es beendet wird', () => {
+        assert.equal(statusOf({ ...meeting, overtime: true }, inMs(300)), 'active');
+        assert.equal(statusOf({ ...meeting, overtime: true, endedAt: at(200) }, inMs(300)), 'ended');
+    });
+
+    it('kennt für ein permanentes Meeting kein Ende außer dem durch die Verwaltung', () => {
+        const permanent = { code: '12345678', permanent: true, startsAt: at(0) };
+        assert.equal(statusOf(permanent, inMs(0)), 'active');
+        assert.equal(statusOf(permanent, inMs(5 * 365 * 24 * 60)), 'active');
+        assert.equal(statusOf({ ...permanent, endedAt: at(10) }, inMs(20)), 'ended');
+    });
 });
 
 describe('generateCode', () => {
@@ -44,6 +56,14 @@ describe('generateCode', () => {
         });
         assert.equal(code, '100000');
         assert.match(code, CODE_PATTERN);
+    });
+
+    it('liefert auf Wunsch 8 Stellen, 7 sind keine Meeting-Zahl', () => {
+        const code = generateCode(() => false, undefined, 8);
+        assert.match(code, /^\d{8}$/);
+        assert.match(code, CODE_PATTERN);
+        assert.doesNotMatch('1234567', CODE_PATTERN);
+        assert.doesNotMatch('123456789', CODE_PATTERN);
     });
 
     it('überspringt bereits vergebene Zahlen', () => {

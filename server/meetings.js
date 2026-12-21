@@ -1,23 +1,30 @@
 import crypto from 'node:crypto';
 import { limits } from './config.js';
 
-export const CODE_PATTERN = /^\d{6}$/;
+// Meetings mit Zeitraum haben 6 Stellen, permanente 8: Sie sind immer offen, ihre Zahl
+// soll sich deshalb schwerer erraten lassen
+export const CODE_DIGITS = 6;
+export const PERMANENT_CODE_DIGITS = 8;
+export const CODE_PATTERN = /^(?:\d{6}|\d{8})$/;
 
 // Entfernt Steuerzeichen, unsichtbare Trennzeichen und Richtungswechsel aus einem Text
 const stripControlChars = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '');
 
-// 'scheduled' | 'active' | 'ended' – manuell beendete Meetings bleiben beendet
+// 'scheduled' | 'active' | 'ended' – manuell beendete Meetings bleiben beendet.
+// Ein permanentes Meeting (permanent) hat kein Ende. Eines, dessen Zeit um ist, läuft
+// weiter, solange noch jemand drin ist: Das hält der Scheduler im Feld overtime fest
 export function statusOf(meeting, now = Date.now()) {
     if (meeting.endedAt) return 'ended';
     if (now < Date.parse(meeting.startsAt)) return 'scheduled';
+    if (meeting.permanent || meeting.overtime) return 'active';
     if (now < Date.parse(meeting.endsAt)) return 'active';
     return 'ended';
 }
 
-// Liefert eine noch nicht vergebene 6-stellige Meeting-Zahl
-export function generateCode(isTaken, randomInt = crypto.randomInt) {
+// Liefert eine noch nicht vergebene Meeting-Zahl mit der verlangten Zahl von Stellen
+export function generateCode(isTaken, randomInt = crypto.randomInt, digits = CODE_DIGITS) {
     for (let attempt = 0; attempt < 1000; attempt += 1) {
-        const code = String(randomInt(100000, 1000000));
+        const code = String(randomInt(10 ** (digits - 1), 10 ** digits));
         if (!isTaken(code)) return code;
     }
     throw new Error('Keine freie Meeting-Zahl gefunden.');

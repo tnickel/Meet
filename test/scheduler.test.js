@@ -53,6 +53,75 @@ describe('MeetingScheduler', () => {
         assert.deepEqual(livekit.deleted, ['111111']);
     });
 
+    it('lässt ein Meeting nach Ablauf laufen, solange jemand drin ist, und schließt es eine Minute nach dem Letzten', async () => {
+        const { store, livekit, clock, scheduler } = setup();
+        store.add(meetingData('111111', minutesFromNow(-30), minutesFromNow(0)));
+        livekit.join('111111', 'anna');
+        await scheduler.tick();
+        clock.now = BASE_TIME + 3 * 60 * 60_000;
+        await scheduler.tick();
+        assert.deepEqual(livekit.deleted, []);
+        assert.equal(store.get('111111').overtime, true);
+
+        // Kurz weg und wieder da: Die Minute beginnt danach von vorn
+        livekit.rooms.get('111111').clear();
+        await scheduler.tick();
+        clock.now += 59_000;
+        await scheduler.tick();
+        livekit.join('111111', 'anna');
+        clock.now += 1000;
+        await scheduler.tick();
+        livekit.rooms.get('111111').clear();
+        clock.now += 1000;
+        await scheduler.tick();
+        clock.now += 59_000;
+        await scheduler.tick();
+        assert.deepEqual(livekit.deleted, []);
+
+        clock.now += 1000;
+        await scheduler.tick();
+        assert.deepEqual(livekit.deleted, ['111111']);
+        assert.equal(store.get('111111').overtime, undefined);
+        assert.equal(store.get('111111').closedAt, new Date(clock.now).toISOString());
+    });
+
+    it('schließt ein von der Verwaltung beendetes Meeting, auch wenn noch jemand drin ist', async () => {
+        const { store, livekit, scheduler } = setup();
+        store.add(meetingData('111111', minutesFromNow(-60), minutesFromNow(-30), { overtime: true, endedAt: minutesFromNow(0) }));
+        livekit.join('111111', 'anna');
+        await scheduler.tick();
+        assert.deepEqual(livekit.deleted, ['111111']);
+    });
+
+    it('schließt nicht, wenn die Verwaltung während der Abfrage verlängert', async () => {
+        const { store, livekit, scheduler } = setup();
+        store.add(meetingData('111111', minutesFromNow(-30), minutesFromNow(0)));
+        livekit.countParticipants = async () => {
+            store.update('111111', { endsAt: minutesFromNow(30) });
+            return 0;
+        };
+        await scheduler.tick();
+        assert.deepEqual(livekit.deleted, []);
+        assert.equal(store.get('111111').closedAt, undefined);
+    });
+
+    it('fragt für permanente Meetings nie bei LiveKit nach und räumt sie erst 30 Tage nach dem Beenden weg', async () => {
+        const { store, livekit, clock, scheduler } = setup();
+        let asked = 0;
+        livekit.countParticipants = async () => (asked += 1);
+        store.add({ code: '12345678', permanent: true, title: '', startsAt: minutesFromNow(0) });
+        clock.now = BASE_TIME + 400 * DAY_MINUTES * 60_000;
+        await scheduler.tick();
+        assert.equal(asked, 0);
+        assert.deepEqual(livekit.deleted, []);
+        assert.ok(store.get('12345678'));
+
+        store.update('12345678', { endedAt: new Date(clock.now).toISOString(), closedAt: new Date(clock.now).toISOString() });
+        clock.now += 31 * DAY_MINUTES * 60_000;
+        await scheduler.tick();
+        assert.equal(store.get('12345678'), undefined);
+    });
+
     it('versucht es nach einem Fehler nach einer Pause erneut', async () => {
         const { store, livekit, clock, scheduler } = setup();
         store.add(meetingData('111111', minutesFromNow(-30), minutesFromNow(0)));

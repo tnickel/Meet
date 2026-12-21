@@ -318,6 +318,14 @@ select.input {
     font-variant-numeric: tabular-nums;
 }
 
+/* Die 8 Stellen eines permanenten Meetings rücken enger zusammen, damit sie auch am
+   Handy ganz zu sehen sind (code-long setzen app.js und admin.js) */
+.input-code.code-long {
+    font-size: 1.4rem;
+    letter-spacing: 0.15em;
+    padding-left: calc(1rem + 0.15em);
+}
+
 /* Steht über „Teilnehmen", solange das Programm der Seite lädt (index.html); app.js
    entfernt die Zeile, sobald die Schaltfläche frei ist */
 .loading-hint {
@@ -1248,6 +1256,11 @@ form#siren-form {
     font-variant-numeric: tabular-nums;
 }
 
+.result-code.code-long {
+    font-size: 1.9rem;
+    letter-spacing: 0.12em;
+}
+
 /* Die Adresse ist ein Link zur Einstiegsseite des Meetings (deshalb unterstrichen, wie
    Links von sich aus sind). Er nimmt nur die Breite seines Textes ein */
 .result-link {
@@ -1565,6 +1578,11 @@ form#siren-form {
     .room-code {
         gap: 0;
         padding-right: 0.2rem;
+    }
+
+    .room-code.code-long {
+        font-size: 1rem;
+        letter-spacing: 0.04em;
     }
 
     .room-code .icon {

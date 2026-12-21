@@ -50,6 +50,13 @@ export class RateLimiter {
         return { allowed: true, retryAfterSec: 0 };
     }
 
+    // Sagt, ob ein weiterer Versuch noch durchginge, ohne ihn mitzuzählen
+    check(key, now = Date.now()) {
+        const entries = (this.hits.get(key) || []).filter((time) => time > now - this.windowMs);
+        if (entries.length < this.max) return { allowed: true, retryAfterSec: 0 };
+        return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((entries[0] + this.windowMs - now) / 1000)) };
+    }
+
     reset(key) {
         this.hits.delete(key);
     }
