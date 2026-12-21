@@ -77,6 +77,18 @@ describe('LiveKitService', () => {
         assert.equal(await service.countParticipants('123456'), 2);
     });
 
+    it('zählt in einem Raum, den es nicht gibt, niemanden', async () => {
+        const { service } = makeService();
+        service.client.listParticipants = async () => {
+            throw Object.assign(new Error('room not found'), { code: 'not_found' });
+        };
+        assert.equal(await service.countParticipants('123456'), 0);
+        service.client.listParticipants = async () => {
+            throw new Error('connection refused');
+        };
+        await assert.rejects(service.countParticipants('123456'), /connection refused/);
+    });
+
     it('behandelt einen längst gelöschten Raum als gelöscht', async () => {
         const { service, calls } = makeService();
         service.client.deleteRoom = async (name) => {

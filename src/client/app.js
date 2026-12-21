@@ -48,13 +48,19 @@ const joinButton = $('#join-button');
 // /123456 öffnet die Seite direkt mit ausgefüllter Meeting-Zahl. Wer schon tippte, bevor
 // das Programm startete (langsame Leitung), behält das Getippte: Die Zahl aus der Adresse
 // gewichtet dabei am meisten
-const codeFromPath = location.pathname.match(/^\/(\d{6})\/?$/);
-codeInput.value = codeFromPath ? codeFromPath[1] : codeInput.value.replace(/\D/g, '').slice(0, 6);
+// Eine vollständige Meeting-Zahl: 6 Stellen, bei permanenten Meetings 8
+const isCode = (code) => /^(?:\d{6}|\d{8})$/.test(code);
+const codeFromPath = location.pathname.match(/^\/(\d{6}|\d{8})\/?$/);
+codeInput.value = codeFromPath ? codeFromPath[1] : codeInput.value.replace(/\D/g, '').slice(0, 8);
 if (!nameInput.value) nameInput.value = readStoredName();
+// Mehr als 6 Stellen brauchen am Handy engere Schrift (style.css)
+const syncCodeWidth = () => codeInput.classList.toggle('code-long', codeInput.value.length > 6);
+syncCodeWidth();
 (codeInput.value ? nameInput : codeInput).focus();
 
 codeInput.addEventListener('input', () => {
-    codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+    codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 8);
+    syncCodeWidth();
     scheduleMeetingStatus();
 });
 
@@ -84,7 +90,11 @@ function showMeetingStatus(meeting, code) {
 
 async function refreshMeetingStatus() {
     const code = codeInput.value;
-    if (code.length !== 6) return showMeetingStatus(null);
+    if (!isCode(code)) {
+        // Eine noch laufende Antwort zur kürzeren Zahl davor zählt nicht mehr
+        statusRequests += 1;
+        return showMeetingStatus(null);
+    }
     const own = ++statusRequests;
     const response = await request('GET', `/api/meetings/${code}`);
     if (own !== statusRequests) return;
@@ -112,8 +122,8 @@ joinForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const name = nameInput.value.trim();
     const code = codeInput.value;
-    if (code.length !== 6 || !name) {
-        return showJoinError('Bitte Namen und die 6-stellige Meeting-Zahl eingeben.');
+    if (!isCode(code) || !name) {
+        return showJoinError('Bitte Namen und die 6- oder 8-stellige Meeting-Zahl eingeben.');
     }
 
     joinButton.disabled = true;
@@ -211,6 +221,7 @@ async function enterRoom(session, onConnectError = handleConnectError) {
     roomView.hidden = false;
     document.title = `Meeting ${meeting.code}`;
     roomCodeValue.textContent = meeting.code;
+    roomCode.classList.toggle('code-long', meeting.code.length > 6);
     roomCode.title = 'Einladungslink kopieren';
     updateClock();
     showOverlay({
@@ -464,15 +475,13 @@ async function handleDisconnected(reason, current) {
     // es noch immer nicht geht
     hideBanner(BANNER_DEVICES);
 
-    // Ein kurzer Abriss innerhalb der Meeting-Zeit (WLAN-Wechsel, Neustart des
+    // Ein kurzer Abriss (WLAN-Wechsel, Neustart des
     // Meeting-Servers) soll nicht gleich eine Schaltfläche erfordern: einmal
     // automatisch erneut beitreten, erst danach nachfragen. Die Entscheidung steht
     // in rejoin.js.
     const plan = planAfterDisconnect({
         reason,
         roomDeleted: DisconnectReason.ROOM_DELETED,
-        endsAt: meeting.endsAt,
-        now: Date.now(),
         attempts: autoRejoins,
     });
     if (plan === 'ended') return showEndedOverlay();
@@ -1462,8 +1471,7 @@ function hideOverlay() {
 
 // Das Ende des Meetings steht im Raum selbst (seine Metadaten): Die Verwaltung kann den
 // Zeitraum ändern, etwa ein laufendes Meeting verlängern. Die Seite liest ihn beim
-// Betreten und bei jeder Änderung (RoomMetadataChanged). Sonst meldete sie zur alten
-// Zeit „Das Meeting wird beendet…", obwohl das Meeting weiterläuft
+// Betreten und bei jeder Änderung (RoomMetadataChanged)
 function applyRoomEnd(metadata) {
     let endsAt;
     try {
@@ -1476,22 +1484,36 @@ function applyRoomEnd(metadata) {
 
     meeting.endsAt = new Date(endsAt).toISOString();
     updateClock();
-    // Läuft das Meeting nach einer Verlängerung weiter, darf die Ansage vom Ende nicht stehen bleiben
-    if (Date.parse(meeting.endsAt) > Date.now() && overlayEl.dataset.kind === 'ende') hideOverlay();
 }
 
+// Die Zeit in der Kopfzeile. Drei Teile, weil am Handy nur der letzte davon Platz hat
+// (style.css blendet die beiden anderen aus)
 function updateClock() {
     if (!meeting) return;
+    // Ein permanentes Meeting hat kein Ende
+    if (!meeting.endsAt) {
+        $('.time-clock', roomTime).textContent = '';
+        $('.time-left', roomTime).textContent = 'Permanentes Meeting';
+        $('.time-until', roomTime).textContent = 'permanent';
+        roomTime.classList.remove('urgent');
+        roomTime.title = 'Dieses Meeting läuft nicht ab';
+        return;
+    }
     const remaining = Date.parse(meeting.endsAt) - Date.now();
-    // Drei Teile, weil am Handy nur „bis HH:MM" davon Platz hat (style.css blendet die
-    // beiden anderen aus)
+    // Nach dem geplanten Ende läuft das Meeting weiter, solange noch jemand drin ist
+    if (remaining <= 0) {
+        $('.time-clock', roomTime).textContent = `${formatClock(meeting.endsAt)} Uhr · `;
+        $('.time-left', roomTime).textContent = 'läuft weiter';
+        $('.time-until', roomTime).textContent = 'läuft weiter';
+        roomTime.classList.remove('urgent');
+        roomTime.title = 'Die geplante Zeit ist um. Das Meeting läuft weiter, solange noch jemand drin ist';
+        return;
+    }
     $('.time-clock', roomTime).textContent = `${formatClock(meeting.endsAt)} Uhr · `;
-    $('.time-left', roomTime).textContent = `noch ${formatRemaining(Math.max(remaining, 0))}`;
+    $('.time-left', roomTime).textContent = `noch ${formatRemaining(remaining)}`;
     $('.time-until', roomTime).textContent = `bis ${formatClock(meeting.endsAt)}`;
     roomTime.classList.toggle('urgent', remaining <= URGENT_MS);
-    roomTime.title = `Das Meeting endet am ${formatDateTime(meeting.endsAt)}`;
-    // Der Server trennt das Meeting zum Zeitpunkt; bis dahin schon mal Bescheid geben
-    if (remaining <= 0 && overlayEl.hidden) showOverlay({ title: 'Das Meeting wird beendet…', busy: true, kind: 'ende' });
+    roomTime.title = `Das Meeting ist bis ${formatDateTime(meeting.endsAt)} geplant`;
 }
 
 // ─── Verbindungsqualität ────────────────────────────────────────────────────

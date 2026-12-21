@@ -12,6 +12,9 @@ const loginMessage = $('#login-message');
 const loginButton = $('#login-button');
 const dashboard = $('#dashboard');
 const createForm = $('#create-form');
+// Das Häkchen „Permanentes Meeting" und die Felder, die es überflüssig macht
+const permanentBox = $('#meeting-permanent');
+const windowFields = $('#meeting-window');
 const createMessage = $('#create-message');
 const createButton = $('#create-button');
 const createResult = $('#create-result');
@@ -156,12 +159,23 @@ const toIso = (value) => {
     return Number.isNaN(date.getTime()) ? '' : date.toISOString();
 };
 
+// Ein permanentes Meeting hat keinen Zeitraum: Von und Bis verschwinden. Abgeschaltet
+// prüft der Browser sie beim Absenden auch nicht
+function syncPermanent() {
+    windowFields.hidden = permanentBox.checked;
+    for (const input of windowFields.querySelectorAll('input')) input.disabled = permanentBox.checked;
+}
+permanentBox.addEventListener('change', syncPermanent);
+// Nach dem Neuladen setzen manche Browser das Häkchen von selbst wieder
+syncPermanent();
+
 createForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const body = {
         title: $('#meeting-title').value,
-        startsAt: toIso($('#meeting-start').value),
-        endsAt: toIso($('#meeting-end').value),
+        ...(permanentBox.checked
+            ? { permanent: true }
+            : { startsAt: toIso($('#meeting-start').value), endsAt: toIso($('#meeting-end').value) }),
     };
     createButton.disabled = true;
     setText(createMessage, null);
@@ -176,7 +190,8 @@ createForm.addEventListener('submit', async (event) => {
     const meeting = response.data.meeting;
     currentLink = meeting.url;
     resultCode.textContent = meeting.code;
-    resultTime.textContent = `${formatDateTime(meeting.startsAt)} bis ${formatDateTime(meeting.endsAt)}`;
+    resultCode.classList.toggle('code-long', meeting.code.length > 6);
+    resultTime.textContent = meeting.permanent ? 'permanent, läuft nicht ab' : `${formatDateTime(meeting.startsAt)} bis ${formatDateTime(meeting.endsAt)}`;
     resultLink.textContent = meeting.url;
     // Die Adresse und „Meeting öffnen" führen zur Einstiegsseite dieser Zahl. Beide öffnen
     // sie in einem neuen Tab, die Verwaltung bleibt offen
@@ -233,7 +248,10 @@ async function loadMeetings() {
 }
 
 async function endMeeting(meeting) {
-    const sure = window.confirm(`Meeting ${meeting.code} wirklich beenden? Alle Teilnehmer werden getrennt.`);
+    const question = meeting.permanent
+        ? `Permanentes Meeting ${meeting.code} endgültig beenden? Alle Teilnehmer werden getrennt, und die Zahl gilt danach nicht mehr.`
+        : `Meeting ${meeting.code} wirklich beenden? Alle Teilnehmer werden getrennt.`;
+    const sure = window.confirm(question);
     if (!sure) return;
 
     const response = await request('POST', `/api/admin/meetings/${meeting.code}/end`);
@@ -277,7 +295,7 @@ function openWindowDialog(meeting) {
     windowStart.value = toLocalInputValue(new Date(meeting.startsAt));
     windowEnd.value = toLocalInputValue(new Date(meeting.endsAt));
     windowHinweis.textContent = {
-        active: 'Das Meeting läuft. Es lässt sich verlängern oder früher enden.',
+        active: 'Das Meeting läuft. Das Ende lässt sich verschieben. Ist dann noch jemand drin, läuft es weiter.',
         ended: 'Die Zeit ist abgelaufen. Mit einem neuen Zeitraum wird das Meeting wieder geöffnet.',
     }[meeting.status] ?? 'Das Meeting beginnt zu dem neuen Zeitpunkt.';
     setText(windowMessage, null);
@@ -377,20 +395,22 @@ function renderRow(meeting) {
 
     // Zeitraum in der Ortszeit des Browsers. Datum und Uhrzeit bleiben mit geschützten
     // Leerzeichen je beisammen, damit die Zelle nur an der Stelle vor „bis" umbricht
+    // Ein permanentes Meeting hat keinen Zeitraum
     const start = new Date(meeting.startsAt);
     const end = new Date(meeting.endsAt);
     const glued = (text) => text.replace(/ /g, '\u00A0');
-    const range =
-        start.toDateString() === end.toDateString()
-            ? `${glued(formatDateTime(meeting.startsAt))} bis ${glued(`${formatClock(end)} Uhr`)}`
-            : `${glued(formatDateTime(meeting.startsAt))} bis ${glued(formatDateTime(meeting.endsAt))}`;
+    const range = meeting.permanent
+        ? 'Permanent'
+        : start.toDateString() === end.toDateString()
+          ? `${glued(formatDateTime(meeting.startsAt))} bis ${glued(`${formatClock(end)} Uhr`)}`
+          : `${glued(formatDateTime(meeting.startsAt))} bis ${glued(formatDateTime(meeting.endsAt))}`;
 
     const action = document.createElement('td');
     const actions = document.createElement('div');
     actions.className = 'row-actions';
     // Den Zeitraum lässt sich ändern, solange die Verwaltung das Meeting nicht selbst
     // beendet hat. Ein abgelaufenes lässt sich so wieder öffnen
-    if (!meeting.endedAt) {
+    if (!meeting.endedAt && !meeting.permanent) {
         const windowButton = text('button', 'btn btn-secondary btn-small', 'Zeitraum');
         windowButton.type = 'button';
         windowButton.title = 'Zeitraum ändern';
@@ -409,7 +429,8 @@ function renderRow(meeting) {
     row.className = `status-${meeting.status}`;
     row.append(
         what,
-        cell(text('span', '', range)),
+        // Über der Zeit: Es läuft nur noch, weil jemand drin ist
+        cell(text('span', '', range), ...(meeting.overtime && meeting.status === 'active' ? [text('span', 'table-secondary', 'Zeit um, läuft weiter')] : [])),
         cell(text('span', `badge badge-${meeting.status}`, STATUS_LABELS[meeting.status] || meeting.status)),
         cell(text('span', '', meeting.status === 'active' ? `${meeting.participants} / ${maxParticipants}` : '–')),
         action,

@@ -1,9 +1,10 @@
 import { limits } from './config.js';
 import { statusOf } from './meetings.js';
 
-// Beendet Meetings, deren Zeit abgelaufen ist: LiveKit löscht den Raum und wirft
-// damit alle Teilnehmer raus. Das muss der eigene Server durchsetzen, weil ein
-// ablaufendes Token bereits verbundene Teilnehmer nicht trennt.
+// Schließt Meetings, deren Zeit abgelaufen ist, sobald niemand mehr drin ist. Sitzt noch
+// jemand im Raum, läuft das Meeting weiter (Feld overtime, siehe statusOf). Was die
+// Verwaltung beendet hat, wird sofort geschlossen: LiveKit löscht den Raum und trennt
+// damit alle. Permanente Meetings laufen nie ab, um sie kümmert sich hier niemand.
 export class MeetingScheduler {
     constructor({
         store,
@@ -12,6 +13,7 @@ export class MeetingScheduler {
         intervalMs = 1000,
         retryMs = 10_000,
         retentionDays = limits.retentionDays,
+        overtimeEmptyMs = limits.overtimeEmptySeconds * 1000,
         log = console,
     }) {
         this.store = store;
@@ -21,7 +23,10 @@ export class MeetingScheduler {
         this.retryMs = retryMs;
         this.retentionMs = retentionDays * 24 * 60 * 60 * 1000;
         this.log = log;
+        this.overtimeEmptyMs = overtimeEmptyMs;
         this.failedAt = new Map();
+        // Seit wann ein Meeting nach abgelaufener Zeit leer ist
+        this.emptySince = new Map();
         this.nextCleanup = 0;
         this.timer = null;
         this.running = null;
@@ -60,14 +65,16 @@ export class MeetingScheduler {
 
         const due = this.store
             .all()
-            .filter((meeting) => !meeting.closedAt && statusOf(meeting, now) === 'ended');
+            .filter((meeting) => this.isDue(meeting, now));
 
         for (const meeting of due) {
             // Nach einem Fehler (z. B. LiveKit nicht erreichbar) erst nach einer Pause erneut
             if (now - (this.failedAt.get(meeting.code) || 0) < this.retryMs) continue;
             try {
+                if (await this.keepsRunning(meeting.code, now)) continue;
                 await this.livekit.deleteRoom(meeting.code);
-                this.store.update(meeting.code, { closedAt: new Date(now).toISOString() });
+                this.store.update(meeting.code, { closedAt: new Date(now).toISOString(), overtime: undefined });
+                this.emptySince.delete(meeting.code);
                 this.failedAt.delete(meeting.code);
             } catch (err) {
                 this.failedAt.set(meeting.code, now);
@@ -76,11 +83,42 @@ export class MeetingScheduler {
         }
     }
 
+    // Zu schließen, sobald niemand mehr drin ist: noch offen, aber beendet oder über der Zeit
+    isDue(meeting, now) {
+        return !meeting.closedAt && (Boolean(meeting.overtime) || statusOf(meeting, now) === 'ended');
+    }
+
+    // Läuft das fällige Meeting weiter? Ja, solange noch jemand drin ist, und danach noch
+    // eine kurze Frist (overtimeEmptyMs). Was die Verwaltung beendet hat, läuft nie weiter
+    async keepsRunning(code, now) {
+        if (this.store.get(code)?.endedAt) return false;
+        const participants = await this.livekit.countParticipants(code);
+        // Während der Abfrage kann die Verwaltung das Meeting verlängert oder beendet haben
+        const meeting = this.store.get(code);
+        if (!meeting || !this.isDue(meeting, now)) return true;
+        if (meeting.endedAt) return false;
+
+        if (participants > 0) {
+            this.emptySince.delete(code);
+            if (!meeting.overtime) {
+                this.store.update(code, { overtime: true });
+                this.log.info(`Meeting ${code} läuft über das geplante Ende hinaus, es ist noch jemand drin`);
+            }
+            return true;
+        }
+        // Schon zum geplanten Ende leer: gleich schließen
+        if (!meeting.overtime) return false;
+        if (!this.emptySince.has(code)) this.emptySince.set(code, now);
+        return now - this.emptySince.get(code) < this.overtimeEmptyMs;
+    }
+
     // Alte Meetings brauchen weder in der Datei noch einen Platz in der Zahlenvergabe
     removeExpired(now) {
         const keepUntil = now - this.retentionMs;
         for (const meeting of this.store.all()) {
-            if (Date.parse(meeting.endsAt) < keepUntil) this.store.remove(meeting.code);
+            if (statusOf(meeting, now) !== 'ended') continue;
+            // Ein permanentes Meeting hat kein geplantes Ende, nur das durch die Verwaltung
+            if (Date.parse(meeting.endsAt ?? meeting.endedAt) < keepUntil) this.store.remove(meeting.code);
         }
     }
 }

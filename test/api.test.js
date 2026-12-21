@@ -287,6 +287,39 @@ describe('Zustand des Meetings (/api/meetings/:code)', () => {
         assert.equal((await running.call('POST', '/api/join', { body: { code: '123456', name: 'Anna' }, keepCookie: false })).status, 200);
     });
 
+    it('bremst nach 100 falschen Zahlen aus vielen Adressen alle aus, nur nicht, wer seine Zahl schon kennt', async () => {
+        const { log, lines } = captureLog();
+        const running = await start({ log, config: testConfig({ trustProxy: true }) });
+        running.store.add({ code: '12345678', permanent: true, title: '', startsAt: minutesFromNow(-10) });
+        const from = (ip) => ({ headers: { 'X-Forwarded-For': ip }, keepCookie: false });
+        const join = (ip, code) => running.call('POST', '/api/join', { ...from(ip), body: { code, name: 'Anna' } });
+        const ask = (ip, code) => running.call('GET', `/api/meetings/${code}`, from(ip));
+
+        assert.equal((await join('198.51.100.1', '12345678')).status, 200);
+        // Dieselbe falsche Zahl immer wieder abgefragt zählt nur einmal
+        for (let i = 0; i < 20; i += 1) assert.equal((await ask('198.51.100.2', '99999999')).status, 404);
+        for (let i = 0; i < 98; i += 1) assert.equal((await join(`203.0.113.${i}`, String(20000000 + i))).status, 404);
+        // Noch ist Platz für eine: Eine fremde Adresse kommt mit der richtigen Zahl hinein
+        assert.equal((await ask('198.51.100.3', '12345678')).status, 200);
+        assert.equal((await ask('198.51.100.4', '30000000')).status, 404);
+
+        // Die Antwort ist für richtige und falsche Zahlen gleich
+        const right = await join('192.0.2.1', '12345678');
+        const wrong = await join('192.0.2.2', '30000001');
+        assert.equal(right.status, 429);
+        assert.equal(wrong.status, 429);
+        assert.equal(right.text, wrong.text);
+        assert.ok(Number(right.headers.get('retry-after')) > 0);
+        assert.equal((await ask('192.0.2.1', '12345678')).status, 429);
+        // Wer schon drin war, kommt zurück, aber nur mit dieser Zahl
+        assert.equal((await join('198.51.100.1', '12345678')).status, 200);
+        assert.equal((await join('198.51.100.1', '30000002')).status, 429);
+        assert.equal(lines.filter((line) => line.text.startsWith('Meeting-Zahlen werden kurz nicht mehr geprüft')).length, 1);
+
+        running.clock.now += 61_000;
+        assert.equal((await join('192.0.2.1', '12345678')).status, 200);
+    });
+
     // Die Abfrage verrät, ob es zu einer Zahl ein Meeting gibt – wie ein Beitrittsversuch.
     // Darum darf sie kein schnellerer Weg sein, Zahlen zu raten: Die Einstiegsseite fragt
     // ihre eine Zahl immer wieder, ein Rater fragt viele verschiedene
@@ -674,6 +707,48 @@ describe('Admin: Meetings verwalten', () => {
         assert.equal(response.body.meeting.status, 'active');
         assert.equal(response.body.meeting.url, `https://meet.example/${response.body.meeting.code}`);
         assert.equal(response.body.meeting.participants, 0);
+    });
+
+    it('legt ein permanentes Meeting mit 8 Stellen ohne Zeitraum an, das nach Jahren noch offen ist', async () => {
+        const { call, clock, livekit, store } = await signedIn();
+        const response = await call('POST', '/api/admin/meetings', { body: { title: 'Familie', permanent: true } });
+        assert.equal(response.status, 201);
+        const { code } = response.body.meeting;
+        assert.match(code, /^\d{8}$/);
+        assert.equal(response.body.meeting.status, 'active');
+        assert.equal(response.body.meeting.permanent, true);
+        assert.equal('endsAt' in store.get(code), false);
+        // Bis jemand beitritt, gibt es keinen Raum
+        assert.equal(livekit.rooms.has(code), false);
+
+        const change = await call('PATCH', `/api/admin/meetings/${code}`, { body: { endsAt: minutesFromNow(60) } });
+        assert.equal(change.status, 409);
+
+        clock.now += 3 * 365 * 24 * 60 * 60_000;
+        assert.equal((await call('GET', `/api/meetings/${code}`)).body.meeting.status, 'active');
+        const join = await call('POST', '/api/join', { body: { code, name: 'Anna' } });
+        assert.equal(join.status, 200);
+        assert.equal(join.body.meeting.endsAt, undefined);
+        assert.equal(livekit.tokens.at(-1).ttlSeconds, 600);
+        assert.equal((await call('GET', `/${code}`)).status, 200);
+        assert.equal((await call('GET', '/1234567')).status, 404);
+    });
+
+    it('beendet ein permanentes Meeting endgültig', async () => {
+        const { call } = await signedIn();
+        const { code } = (await call('POST', '/api/admin/meetings', { body: { permanent: true } })).body.meeting;
+        assert.equal((await call('POST', `/api/admin/meetings/${code}/end`)).body.meeting.status, 'ended');
+        assert.equal((await call('POST', '/api/join', { body: { code, name: 'Anna' } })).status, 410);
+    });
+
+    it('nimmt in einem Meeting über der Zeit noch Leute auf; ein neues Ende macht es wieder normal', async () => {
+        const { call, store, livekit } = await signedIn();
+        store.add(meetingData('123456', minutesFromNow(-60), minutesFromNow(-10), { overtime: true }));
+        livekit.join('123456', 'anna');
+        assert.equal((await call('POST', '/api/join', { body: { code: '123456', name: 'Ben' } })).status, 200);
+        assert.equal(livekit.tokens.at(-1).ttlSeconds, 60);
+        assert.equal((await call('PATCH', '/api/admin/meetings/123456', { body: { endsAt: minutesFromNow(30) } })).status, 200);
+        assert.equal(store.get('123456').overtime, undefined);
     });
 
     it('vergibt keine Zahl doppelt', async () => {

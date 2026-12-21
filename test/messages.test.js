@@ -56,25 +56,18 @@ describe('Zustand des Meetings auf der Einstiegsseite', () => {
 describe('planAfterDisconnect', () => {
     const ROOM_DELETED = 'ROOM_DELETED';
     const OTHER = 'UNKNOWN_REASON';
-    const endsAt = '2026-12-13T15:00:00Z';
-    const inMeeting = Date.parse('2026-12-13T14:30:00Z');
 
     it('versucht nach einem kurzen Abriss einmal automatisch erneut beizutreten', () => {
-        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, endsAt, now: inMeeting, attempts: 0 }), 'retry');
+        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, attempts: 0 }), 'retry');
         assert.equal(AUTO_REJOIN_DELAY_MS, 2000);
     });
 
     it('fragt beim zweiten Abriss nach, statt es endlos zu versuchen', () => {
-        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, endsAt, now: inMeeting, attempts: 1 }), 'ask');
-        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, endsAt, now: inMeeting, attempts: 3 }), 'ask');
+        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, attempts: 1 }), 'ask');
+        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, attempts: 3 }), 'ask');
     });
 
-    it('gibt ein Meeting nach Ablauf des Zeitraums als beendet aus', () => {
-        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, endsAt, now: Date.parse(endsAt), attempts: 0 }), 'ended');
-        assert.equal(planAfterDisconnect({ reason: OTHER, roomDeleted: ROOM_DELETED, endsAt, now: Date.parse(endsAt) + 1, attempts: 0 }), 'ended');
-    });
-
-    it('gibt ein von der Verwaltung aufgelöstes Meeting auch vor Ablauf als beendet aus', () => {
-        assert.equal(planAfterDisconnect({ reason: ROOM_DELETED, roomDeleted: ROOM_DELETED, endsAt, now: inMeeting, attempts: 0 }), 'ended');
+    it('gibt ein von der Verwaltung aufgelöstes Meeting als beendet aus', () => {
+        assert.equal(planAfterDisconnect({ reason: ROOM_DELETED, roomDeleted: ROOM_DELETED, attempts: 0 }), 'ended');
     });
 });

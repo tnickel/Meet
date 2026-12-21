@@ -56,14 +56,14 @@ export async function run({ env, t, check }) {
     };
     check('eingefügte Zahl mit Leerzeichen bleibt vollständig', (await typed(`${head} ${tail}`)) === active.code);
     check('eingefügte Zahl mit Text davor: nur die Zahl bleibt', (await typed(`Zahl: ${active.code}`)) === active.code);
-    check('von einer längeren Zahl bleiben nur sechs Ziffern', (await typed(`ab${active.code}cd567`)) === active.code);
+    check('von einer längeren Zahl bleiben nur acht Ziffern', (await typed(`ab${active.code}cd567`)) === `${active.code}56`);
 
     await page.type('#code-input', active.code);
     await page.click('#join-button');
     await sleep(600);
     check(
         'ohne Namen kommt ein Hinweis, der Raum bleibt zu',
-        (await message()) === 'Bitte Namen und die 6-stellige Meeting-Zahl eingeben.' && (await page.evaluate(`document.getElementById('room-view').hidden`)),
+        (await message()) === 'Bitte Namen und die 6- oder 8-stellige Meeting-Zahl eingeben.' && (await page.evaluate(`document.getElementById('room-view').hidden`)),
         await message(),
     );
 
@@ -164,7 +164,7 @@ export async function run({ env, t, check }) {
     check('die schon gefragten Zahlen sagen ihren Zustand weiter', true);
 
     const statuses = await Promise.all(['/', '/123456', '/123456/', '/12345', '/1234567'].map((url) => fetch(`${env.internalUrl}${url}`).then((response) => response.status)));
-    check('nur eine sechsstellige Zahl in der Adresse öffnet die Seite', statuses.join() === '200,200,200,404,404', statuses.join());
+    check('nur eine sechs- oder achtstellige Zahl in der Adresse öffnet die Seite', statuses.join() === '200,200,200,404,404', statuses.join());
 
     const health = await fetch(`${env.internalUrl}/api/health`).then((response) => response.json());
     check('die Zustandsprüfung antwortet', health.ok === true);

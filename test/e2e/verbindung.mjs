@@ -321,15 +321,19 @@ export async function run({ env, t, check }) {
     // ─── Die Zeit läuft ab ───
     const timed = await env.createShortMeeting(25);
     const ida = await t.enter('Ida', timed.code);
-    const until = await ida.page
-        .waitFor(`document.getElementById('overlay-title').textContent === 'Dieses Meeting ist beendet'`, { label: 'Meeting nach Ablauf der Zeit beendet', timeout: 90_000 })
-        .then(
-            () => true,
-            (error) => error.message,
-        );
-    check('Zeit abgelaufen: die Person im Raum wird getrennt', until === true, until === true ? '' : until);
-    await ida.page.waitFor(`document.getElementById('room-connection').dataset.level === 'red'`, { label: 'Anzeige rot am Ende' });
-    check('Zeit abgelaufen: die Anzeige ist rot', (await connectionState(ida.page)).text === '–');
+    await ida.page.waitFor(`document.querySelector('#room-time .time-left').textContent === 'läuft weiter'`, { label: 'Kopfzeile nach Ablauf der Zeit', timeout: 60_000 });
+    for (let i = 0; i < 20 && !env.store.get(timed.code).overtime; i += 1) await sleep(500);
+    await sleep(3000);
+    check(
+        'Zeit abgelaufen: die Person im Raum bleibt drin, das Meeting läuft weiter',
+        env.store.get(timed.code).overtime === true && (await namesIn(env, timed.code)) === 'Ida' && (await ida.page.evaluate(`document.getElementById('overlay').hidden`)),
+    );
+    const spaet = await t.enter('Jan', timed.code);
+    check('Zeit abgelaufen: solange jemand drin ist, kommt noch jemand hinein', (await namesIn(env, timed.code)) === 'Ida,Jan', await namesIn(env, timed.code));
+    await t.close(spaet);
+    await ida.page.evaluate(`document.getElementById('leave-confirm').click()`);
+    // Eine Minute nach dem Letzten ist Schluss
+    for (let i = 0; i < 100 && !env.store.get(timed.code).closedAt; i += 1) await sleep(1000);
     let closed = '';
     for (const wait of [0, 1000, 2000, 4000, 8000]) {
         await sleep(wait ? 1000 : 0);

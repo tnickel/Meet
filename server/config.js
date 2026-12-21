@@ -19,6 +19,12 @@ export const limits = {
     roomEmptyTimeout: 300,
     // Sekunden, die ein LiveKit-Raum nach dem letzten Teilnehmer offen bleibt
     roomDepartureTimeout: 60,
+    // Sekunden, die ein Meeting nach abgelaufener Zeit noch offen bleibt, wenn niemand
+    // mehr drin ist: Wer nur kurz die Verbindung verlor, kommt so wieder hinein
+    overtimeEmptySeconds: 60,
+    // Falsche Meeting-Zahlen je Minute, über alle Adressen zusammen. Danach nimmt der
+    // Server kurz keine neuen Zahlen an: Raten mit vielen Adressen lohnt sich so nicht
+    wrongCodesPerMinute: 100,
     tokenTtlMinSeconds: 60,
     tokenTtlMaxSeconds: 600,
 };

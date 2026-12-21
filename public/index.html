@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Videomeeting im Browser: Namen eingeben und mit der 6-stelligen Meeting-Zahl beitreten.">
+    <meta name="description" content="Videomeeting im Browser: Namen eingeben und mit der Meeting-Zahl beitreten.">
     <meta name="robots" content="noindex">
     <title>Meeting beitreten</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -15,7 +15,7 @@
         <form class="card" id="join-form" autocomplete="off" novalidate>
             <p class="eyebrow">Video-Meeting</p>
             <h1>Am Meeting teilnehmen</h1>
-            <p class="lead">Deinen Namen und die 6-stellige Meeting-Zahl eingeben.</p>
+            <p class="lead">Deinen Namen und die 6- oder 8-stellige Meeting-Zahl eingeben.</p>
             <!-- Der Zustand des Meetings zur Zahl im Feld (app.js holt ihn vom Server): grün,
                  es ist offen; rot, es beginnt erst später, mit Uhrzeit; grau, es ist beendet
                  oder zur Zahl gibt es kein Meeting. Der Satz daneben sagt es in Worten -->
@@ -28,9 +28,9 @@
 
             <label class="field">
                 <span class="field-label">Meeting-Zahl</span>
-                <!-- Bewusst ohne maxlength: Der Browser würde Eingefügtes erst auf sechs Zeichen kürzen
-                     („483 921" würde zu „48392"), bevor das Programm Leerzeichen und Buchstaben entfernt -->
-                <input class="input input-code" id="code-input" name="code" type="text" inputmode="numeric" pattern="\d{6}" placeholder="123456">
+                <!-- Bewusst ohne maxlength: Der Browser würde Eingefügtes erst auf acht Zeichen kürzen
+                     („4839 2107" würde zu „4839 210"), bevor das Programm Leerzeichen und Buchstaben entfernt -->
+                <input class="input input-code" id="code-input" name="code" type="text" inputmode="numeric" pattern="\d{6}|\d{8}" placeholder="123456">
             </label>
 
             <p class="message" id="join-message" role="alert" hidden></p>

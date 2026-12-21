@@ -52,13 +52,15 @@
         <div class="admin-grid">
             <section class="card">
                 <h2>Neues Meeting</h2>
-                <p class="lead">Die Meeting-Zahl gilt nur im gewählten Zeitraum.</p>
+                <p class="lead">Endet nach der gewählten Zeit, sobald alle gegangen sind.</p>
                 <form id="create-form">
                     <label class="field">
                         <span class="field-label">Titel <span class="muted">(optional, nur hier sichtbar)</span></span>
                         <input class="input" id="meeting-title" maxlength="80" placeholder="z. B. Kundentermin">
                     </label>
-                    <div class="field-list">
+                    <!-- Mit Häkchen verschwinden Von und Bis (admin.js) -->
+                    <label class="check"><input type="checkbox" id="meeting-permanent">Permanent (läuft nicht ab)</label>
+                    <div class="field-list" id="meeting-window">
                         <label class="field">
                             <span class="field-label">Von</span>
                             <input class="input" id="meeting-start" type="datetime-local" required>

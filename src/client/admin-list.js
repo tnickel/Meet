@@ -21,7 +21,7 @@ const RANK = { active: 0, scheduled: 1, ended: 2 };
 export function sortMeetings(meetings) {
     return [...(meetings || [])].sort((a, b) => {
         if (a.status !== b.status) return RANK[a.status] - RANK[b.status];
-        const sortTime = (meeting) => Date.parse(meeting.status === 'ended' ? meeting.endsAt : meeting.startsAt);
+        const sortTime = (meeting) => Date.parse(meeting.status === 'ended' ? (meeting.endsAt ?? meeting.endedAt) : meeting.startsAt);
         const order = a.status === 'ended' ? -1 : 1;
         return order * (sortTime(a) - sortTime(b));
     });
@@ -41,7 +41,7 @@ export function visibleMeetings(meetings, { hideEnded = false } = {}) {
 // Adresse steht nie in einer Antwort des Servers, der Link führt so immer auf dieser
 // Seite zur Einstiegsseite der Zahl
 export function meetingPath(code) {
-    return typeof code === 'string' && /^\d{6}$/.test(code) ? `/${code}` : '';
+    return typeof code === 'string' && /^(?:\d{6}|\d{8})$/.test(code) ? `/${code}` : '';
 }
 
 // Wer vor dem Anfang versucht hat beizutreten, als Satz für die Liste der Verwaltung: die

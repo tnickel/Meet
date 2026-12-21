@@ -1,8 +1,8 @@
 # Meet
 
-Videomeetings im Browser: Gäste geben ihren Namen und eine 6-stellige Meeting-Zahl
+Videomeetings im Browser: Gäste geben ihren Namen und eine Meeting-Zahl
 ein und sind drin. Meetings legt nur die Verwaltung an, sie gelten für einen festen
-Zeitraum, und höchstens 5 Personen nehmen teil.
+Zeitraum oder permanent, und höchstens 5 Personen nehmen teil.
 
 Ton und Bild laufen über einen LiveKit-Server ([Apache 2.0](https://github.com/livekit/livekit)),
 der auf dem eigenen Server läuft. Außer dem Server ist kein Anbieter beteiligt.
@@ -19,14 +19,17 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
   verlegen, ein abgelaufenes wieder öffnen; die Leute im Raum sehen das neue Ende
   sofort), beenden, beendete ausblenden. Unter einem Meeting steht, wer vor seinem
   Anfang anklopfte: Name, Zahl der Versuche, Uhrzeit
-- Die Meeting-Zahl gilt nur im Zeitraum. Davor steht dort, wann es beginnt, danach
-  ist es beendet. Zum Ende werden alle Teilnehmer getrennt. Ein Punkt unter der
+- Die Meeting-Zahl (6 Stellen) gilt nur im Zeitraum. Davor steht dort, wann es beginnt.
+  Danach läuft das Meeting weiter, solange noch jemand drin ist, und endet eine Minute
+  nach dem Letzten. Permanente Meetings (8 Stellen) laufen nie ab. Ein Punkt unter der
   Überschrift sagt es auf einen Blick: grün, das Meeting ist geöffnet; rot, es beginnt
   erst später (mit Uhrzeit); grau, es ist beendet oder die Zahl passt zu keinem
   Meeting. Er wechselt von selbst auf grün, sobald das Meeting beginnt
 - Auf langsamer Leitung bleibt „Teilnehmen" gesperrt und zeigt, dass die Seite noch
   lädt: Ein Klick vorher lud die Seite neu und begann den Download von vorn. nginx
   liefert die Programmdatei gepackt aus (654 KB als rund 180 KB)
+- Schutz vor dem Erraten der Meeting-Zahl: Grenzen je Adresse und für alle Adressen
+  zusammen (100 falsche Zahlen je Minute)
 - Höchstens 5 Personen pro Meeting, von LiveKit serverseitig durchgesetzt
 - Mikrofon, Kamera, Bildschirm teilen (mit Ton des geteilten Tabs, Vollbild des
   geteilten Bilds), Text-Chat, Geräteauswahl mit Anzeige, ob das Mikrofon etwas
@@ -201,7 +204,7 @@ Port 443 erlauben, scheitert der Beitritt. Auswege stehen in der Anleitung, Schr
 server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Beenden
   app.js           Schnittstellen und Seiten
   meetings.js      Zeitfenster, Name, Meeting-Zahl, wer vor dem Anfang anklopfte
-  scheduler.js     beendet Meetings zum Ablauf des Zeitraums
+  scheduler.js     schließt Meetings nach Ablauf des Zeitraums, sobald niemand mehr drin ist
   livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
   lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen

@@ -1,6 +1,6 @@
 # Anleitung – Meet
 
-Videomeetings im Browser: Gäste geben ihren Namen und eine 6-stellige Meeting-Zahl ein
+Videomeetings im Browser: Gäste geben ihren Namen und eine Meeting-Zahl ein
 und sind drin. Meetings legst du in der Verwaltung an, sie gelten für einen festen
 Zeitraum, und höchstens 5 Personen nehmen teil.
 
@@ -86,11 +86,11 @@ es deutlich weniger, weil jeder nur die Bildgröße bekommt, die in seine Kachel
 
 Das Meet-Backend ist die Schaltzentrale. Es ist das Einzige, das einen LiveKit-Raum
 anlegen darf. Beim Beitritt prüft es Zeitraum und Platz und stellt dann ein kurzes
-Zugangstoken aus, mit dem der Browser bei LiveKit anklopft. Zum Ende des Zeitraums
-löscht es den Raum, dadurch werden alle Teilnehmer getrennt. Steht das Backend still,
+Zugangstoken aus, mit dem der Browser bei LiveKit anklopft. Nach dem Ende des Zeitraums
+löscht es den Raum, sobald niemand mehr drin ist. Steht das Backend still,
 kann niemand mehr beitreten und ein laufendes Meeting endet auch nicht von selbst.
 
-Die 6-stellige Zahl ist ein Türöffner, kein Passwort: Wer die Zahl kennt und einen
+Die Meeting-Zahl ist ein Türöffner, kein Passwort: Wer die Zahl kennt und einen
 Namen angibt, kommt rein, solange das Meeting läuft und Platz ist. Geschützt wird das
 über die Zeit (die Zahl gilt nur im Zeitraum) und über die Begrenzung der Versuche:
 Bei einer Million möglicher Zahlen sind 26 Versuche je Minute und Adresse wenig – 20
@@ -229,6 +229,14 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 
 ![Verwaltung mit angelegtem Meeting](bilder/verwaltung.png)
 
+- **Permanentes Meeting** (Häkchen im Formular): Es hat keinen Zeitraum, ist sofort offen
+  und läuft nie ab. Seine Zahl hat 8 Stellen statt 6. In der Liste steht „Permanent" statt
+  des Zeitraums. „Beenden" löst es endgültig auf, die Zahl gilt danach nicht mehr. Solange
+  niemand drin ist, gibt es keinen Raum auf dem Meeting-Server, es kostet also keine
+  Rechenzeit.
+- **Ist die Zeit um und noch jemand drin,** läuft das Meeting weiter, und es können auch
+  noch Leute dazukommen. In der Liste steht dann „Zeit um, läuft weiter". Eine Minute,
+  nachdem der Letzte gegangen ist, endet es. Sofort trennen lässt es sich mit „Beenden".
 - Der Titel ist nur in der Verwaltung sichtbar, Gäste sehen ihn nie.
 - **Wer vor dem Anfang anklopfte:** Hat jemand versucht beizutreten, bevor das Meeting
   begann, steht bei diesem Meeting unter der Zahl eine gelbe Zeile: „Vor Beginn versucht:
@@ -240,7 +248,7 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
   stehen im Protokoll des Servers (siehe [Protokoll lesen](#protokoll-lesen)).
 - Wie Datum und Uhrzeit im Formular aussehen, bestimmt die Spracheinstellung des Browsers.
 - **Zeitraum ändern** („Zeitraum" in der Zeile): ein Fenster zeigt „Von" und „Bis".
-  - Ein laufendes Meeting lässt sich verlängern oder früher enden; sein Anfang steht
+  - Bei einem laufenden Meeting lässt sich das Ende verschieben; sein Anfang steht
     fest, denn die Leute sitzen schon drin.
   - Ein geplantes lässt sich frei verlegen.
   - Ein abgelaufenes lässt sich mit einem neuen Zeitraum wieder öffnen.
@@ -280,7 +288,7 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 3. Der Browser fragt nach Kamera und Mikrofon: beides erlauben.
 
 Die Zahl lässt sich auch einfügen, mit Leerzeichen („483 921") oder mit Text davor
-(„Zahl: 123456"): die Seite übernimmt daraus die sechs Ziffern.
+(„Zahl: 123456"): die Seite übernimmt daraus die Ziffern.
 
 **Der Punkt unter der Überschrift sagt sofort, wie es um das Meeting steht**, ohne
 „Teilnehmen" zu drücken:
@@ -292,7 +300,7 @@ Die Zahl lässt sich auch einfügen, mit Leerzeichen („483 921") oder mit Text
 | grau | „Dieses Meeting ist beendet." | Es ist vorbei |
 | grau | „Kein Meeting mit dieser Zahl gefunden." | Zu der Zahl gibt es kein Meeting |
 
-Die Zeile erscheint, sobald sechs Ziffern im Feld stehen, beim Öffnen eines Links also
+Die Zeile erscheint, sobald sechs oder acht Ziffern im Feld stehen, beim Öffnen eines Links also
 sofort. Die Seite fragt den Zustand danach alle 15 Sekunden neu ab, solange sie offen
 und im Vordergrund ist, und nach jedem abgelehnten Versuch: Wer auf der Seite wartet,
 sieht den Punkt von selbst auf grün wechseln, sobald das Meeting beginnt. Am Handy quer
@@ -320,7 +328,8 @@ Anfang steht dort, wann das Meeting beginnt; nach dem Ende „Dieses Meeting ist
 
 Oben stehen die Meeting-Zahl, wann das Meeting endet („14:00 Uhr · noch 59 min"), wie gut
 deine eigene Verbindung ist (siehe [Verbindungsanzeige](#verbindungsanzeige)) und wie
-viele Personen drin sind. In den letzten fünf Minuten färbt sich die Restzeit. Dein
+viele Personen drin sind. In den letzten fünf Minuten färbt sich die Restzeit, danach
+steht dort „läuft weiter". Bei einem permanenten Meeting steht „Permanentes Meeting". Dein
 eigenes Bild siehst du gespiegelt wie im Badezimmer, die anderen sehen es richtig herum;
 an deiner Kachel steht deshalb das Schild „Du". In Fenstern unter 960 Pixel Breite zeigen
 die Schaltflächen nur ihr Symbol; Daraufzeigen mit der Maus nennt den Namen.
@@ -455,8 +464,8 @@ ohne und mit geteiltem Bildschirm.
 - Einen geteilten Bildschirm am Handy anschauen geht quer besser als hochkant.
 - Die Kopfzeile zeigt auf schmalen Bildschirmen (bis 720 Pixel breit) das Ende nur als
   „bis 14:00": das Wort „Meeting" und die Uhrzeit mit Restzeit weichen, so bleibt alles
-  in einer Zeile, auch bei 320 Pixel Breite. Zum Zeitpunkt blendet die Seite „Dieses
-  Meeting ist beendet" ein.
+  in einer Zeile, auch bei 320 Pixel Breite. Ist die Zeit um, steht
+  dort „läuft weiter", bei einem permanenten Meeting „permanent".
 - Der Chat legt sich über die ganze Breite der Bühne; die Leiste unten bleibt frei.
 - Einstieg und Anmeldung passen im Querformat (Fenster bis 540 Pixel hoch) ohne Blättern
   auf den Bildschirm, auch mit einem Hinweis wie „Kein Meeting mit dieser Zahl gefunden."
@@ -547,7 +556,8 @@ nach Messung wieder her. Ein erzwungenes `modnet` schaltet zur Laufzeit nicht zu
 | Ton vom Browser blockiert | Hinweisband mit „Ton einschalten" |
 | Kurze Trennung (WLAN-Wechsel, Neustart des Meeting-Servers) | Hinweisband „Verbindung unterbrochen…", die [Verbindungsanzeige](#verbindungsanzeige) wird rot. Die Seite findet die Verbindung von selbst wieder, ohne Klicken |
 | Die Trennung dauert länger (etwa eine Minute) | „Verbindung getrennt" mit „Erneut beitreten" und „Zur Startseite". Ist der Server wieder da, holt „Erneut beitreten" die Person zurück |
-| Zeitraum abgelaufen oder in der Verwaltung beendet | „Dieses Meeting ist beendet" mit „Zur Startseite" |
+| Zeitraum abgelaufen, du bist noch drin | nichts: Das Meeting läuft weiter, in der Kopfzeile steht „läuft weiter" |
+| In der Verwaltung beendet | „Dieses Meeting ist beendet" mit „Zur Startseite" |
 | Seite neu geladen | gleichbedeutend mit Verlassen; mit „Teilnehmen" wieder einsteigen |
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
@@ -579,12 +589,13 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Regel | Wert | Eingestellt in |
 |---|---|---|
 | Personen je Meeting | höchstens 5. Die 6. Person bekommt „Dieses Meeting ist voll" | `MAX_PARTICIPANTS` in `.env` (2 bis 5) |
-| Dauer eines Meetings | 5 Minuten bis 24 Stunden | `server/config.js` (`limits`) |
+| Geplante Dauer eines Meetings | 5 Minuten bis 24 Stunden, oder permanent | `server/config.js` (`limits`) |
 | Vor dem Anfang | kein Beitritt, die Meldung nennt den Anfang. Wer es versucht, steht mit Namen im Protokoll und in der Verwaltung bei diesem Meeting (siehe „Name") | – |
-| Nach dem Ende | kein Beitritt, alle werden getrennt (der Server prüft jede Sekunde) | – |
+| Nach dem geplanten Ende | läuft weiter, solange jemand drin ist, und schließt 60 Sekunden nach dem Letzten. Ist zum Ende niemand drin, schließt es sofort | `server/scheduler.js`, `overtimeEmptySeconds` in `server/config.js` |
+| Meeting-Zahl | 6 Stellen, bei permanenten Meetings 8 | `server/meetings.js` |
 | Nach „Beenden" in der Verwaltung | bleibt beendet, auch gegen „Zeitraum ändern" | – |
-| Zeitraum ändern | laufend: nur verlängern oder früher enden; geplant und abgelaufen: frei verlegen, mit denselben Grenzen wie beim Anlegen | `server/meetings.js` (`validateWindowChange`) |
-| Geplante und laufende Meetings zusammen | höchstens 50 | `server/config.js` (`limits`) |
+| Zeitraum ändern | laufend: nur das Ende; permanent: gar nicht; geplant und abgelaufen: frei verlegen, mit denselben Grenzen wie beim Anlegen | `server/meetings.js` (`validateWindowChange`) |
+| Geplante, laufende und permanente Meetings zusammen | höchstens 50 | `server/config.js` (`limits`) |
 | Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert. Eine Ausnahme: Wer vor dem Anfang eines Meetings anklopft, wird bei diesem Meeting festgehalten – höchstens zehn Namen mit erster und letzter Uhrzeit und Zahl der Versuche, dazu die Gesamtzahl der Versuche. Sichtbar nur in der Verwaltung und im Protokoll, weg mit dem Meeting | `EARLY_VISITOR_LIMIT` in `server/meetings.js` (`recordEarlyVisit`) |
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht, wird nicht gespeichert | – |
@@ -592,6 +603,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
+| Falsche Meeting-Zahlen, alle Adressen zusammen | 100 je Minute, aus Beitritten und Zustandsprüfung. Danach prüft der Server kurz keine Zahl mehr („Zu viele Versuche. Bitte kurz warten."). Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | `wrongCodesPerMinute` in `server/config.js`, `findMeeting` in `server/app.js` |
 | Anmeldeversuche | je Adresse (bei IPv6: je Adressblock) 3 Versuche frei; schlagen 3 fehl, Wartezeit von 30 Sekunden, jeder weitere Fehler verdoppelt sie, höchstens 15 Minuten. Auch gleichzeitige Anfragen ändern daran nichts. Für alle Adressen zusammen: 10 Versuche aus 3 Adressen in einer Viertelstunde pausieren die Anmeldung für alle, ebenfalls 15 Minuten. nginx lässt zudem höchstens 6 je Minute und Adresse durch | `server/lockout.js` (`LOGIN_LOCK` steht in `server/app.js`), `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Wo das Backend erreichbar ist | nur auf dem eigenen Server (localhost), von außen nur über nginx | `HOST` in `.env` |
 | Dauer der Anmeldung | 8 Stunden | `server/config.js` (`limits`) |
@@ -602,7 +614,9 @@ statt „Kein Meeting mit dieser Zahl gefunden."). Dasselbe sagt die Zustandspr�
 Einstiegsseite (`/api/meetings/<Zahl>`, ohne Anmeldung): Sie nennt Zustand, Anfang und
 Ende des Meetings, nie den Titel und nie, wer wartete. Geschützt ist beides nur über die
 Zahl der Versuche: 20 Beitritte je Minute und Adresse, dazu von derselben Adresse sechs
-verschiedene Zahlen je Minute über die Zustandsprüfung. Rechnung für jemanden, der
+verschiedene Zahlen je Minute über die Zustandsprüfung, und 100 falsche Zahlen je Minute
+über alle Adressen zusammen. Die 8-stellige Zahl eines permanenten Meetings zu erraten
+dauert damit selbst mit beliebig vielen Adressen im Schnitt über 300 Tage. Rechnung für jemanden, der
 unaufhörlich von einer Adresse aus rät: Bei einem einstündigen Meeting findet er dessen
 Zahl mit etwa 0,16 %, nach hundert solchen Meetings mit rund 14 %. Im Protokoll fällt er
 als lange Folge von „unbekannte Zahl"-Zeilen und „Zustandsabfrage ausgebremst" auf. Mit
@@ -1239,7 +1253,7 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | Bei jemandem steht „Verbindung unterbrochen…" | das Netz dieser Person oder der Meeting-Server war weg. Findet sich die Verbindung in rund einer Minute nicht von selbst, „Erneut beitreten" drücken |
 | Bild friert ein oder ruckelt | meist das Netz eines Beteiligten. Hängt es bei allen, LiveKit-Protokoll ansehen und prüfen, ob 7882/udp und 7881/tcp offen sind (`ufw status`) |
 | Niemand kommt aus einem strengen Netzwerk (etwa einer Firma) rein | dort sind 7881 und 7882 blockiert. Dann bleibt der Relay über 3478 (UDP); ist auch UDP zu, der direkte Weg über TCP 7881. Der Relay über TLS hilft nicht, er ist auf diesem Server wirkungslos (Schritt 5). Prüfen: `ufw status` zeigt 7881, 7882 und 3478, und im LiveKit-Protokoll steht `Starting TURN server` |
-| Meeting endet zum Zeitpunkt nicht | das Backend läuft nicht oder hat keinen Kontakt zu LiveKit: `docker compose ps` und Protokoll von `app` |
+| Meeting endet zum Zeitpunkt nicht | solange jemand drin ist, ist das so gewollt; „Beenden" trennt sofort. Ist niemand mehr drin: das Backend läuft nicht oder hat keinen Kontakt zu LiveKit: `docker compose ps` und Protokoll von `app` |
 | Im Protokoll von `app` steht eine Meldung zu `ADMIN_PASSWORD_HASH`, `SESSION_SECRET` oder `LIVEKIT_API_KEY` | `.env` unvollständig. Das Backend startet dann absichtlich nicht |
 | `app` startet nicht, im Protokoll steht „Meet kann nicht starten" und „ADMIN_PASSWORD_HASH hat nicht die Form …" | der Hash in `.env` ist beschädigt. Meist fehlen die einfachen Anführungszeichen um ihn, und Docker Compose hat alles nach einem `$` ersetzt (Schritt 4). Die Zeile neu aus `npm run hash-password` übernehmen, dann `docker compose up -d` |
 | Beim Start warnt Docker Compose: „The ‚…' variable is not set" | ein Wert in `.env` enthält `$`, und Compose hält den Rest für eine Variable. Steht im Hash, sind die Anführungszeichen weg; bei einem andern Wert diesen in einfache Anführungszeichen setzen |
@@ -1285,7 +1299,7 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
   (spätestens 30 Tage nach seinem Ende). Namen der Teilnehmer im Meeting, Chat, Ton und
   Bild werden nicht gespeichert.
 - **Die Zustandsprüfung der Einstiegsseite ist öffentlich** (der Punkt am Feld mit der
-  Zahl): Zu einer sechsstelligen Zahl sagt sie, ob es ein Meeting gibt und von wann bis
+  Zahl): Zu einer Zahl sagt sie, ob es ein Meeting gibt und von wann bis
   wann es gilt – nichts, was ein Beitrittsversuch nicht auch sagte. Titel und die Namen
   der Wartenden sieht nur die Verwaltung. Begrenzt ist sie wie der Beitritt (siehe
   [Regeln und Grenzen](#regeln-und-grenzen)).
@@ -1386,7 +1400,7 @@ Paket für den Server (`git archive`) sind entsprechend größer. Herkunft der D
 server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Beenden
   app.js           Schnittstellen und Seiten
   meetings.js      Zeitfenster, Name, Meeting-Zahl, wer vor dem Anfang anklopfte
-  scheduler.js     beendet Meetings zum Ablauf des Zeitraums
+  scheduler.js     schließt Meetings nach Ablauf des Zeitraums, sobald niemand mehr drin ist
   livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, das Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
   limiter.js       Zeitfenster-Limits je Adresse (Beitritt, Zustandsprüfung), Begrenzung auf verschiedene Zahlen, Adressblock bei IPv6
