@@ -86,7 +86,7 @@ export function loadConfig(env = process.env) {
             apiKey: env.LIVEKIT_API_KEY || '',
             apiSecret: env.LIVEKIT_API_SECRET || '',
         },
-        maxParticipants: clampInt(env.MAX_PARTICIPANTS, 5, 2, 5),
+        maxParticipants: clampInt(env.MAX_PARTICIPANTS, 20, 2, 20),
         limits,
         issues,
     };

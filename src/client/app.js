@@ -2,7 +2,7 @@ import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 import { request } from './api.js';
 import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
 import { createConnectionMonitor, readMediaStats } from './connection.js';
-import { fitStrip, fitTiles } from './tiles.js';
+import { TILE_RATIO, fitStrip, fitTiles } from './tiles.js';
 import { createCopier } from './copy.js';
 import { HELP, SHORTCUTS, keyLabel, matchShortcut } from './shortcuts.js';
 import { createLevelMeter, decibels, meterShare } from './level.js';
@@ -46,6 +46,9 @@ const CONNECTION_INTERVAL_MS = 2000;
 // Derselbe Fall wie in style.css; die Breite der kleinen Bilder in rem
 const FLAT_LANDSCAPE = '(min-width: 561px) and (max-height: 540px)';
 const PREVIEW_REM = 8;
+// Schmalere Kacheln (viele Personen am Handy) bekommen ein kleineres Namensschild
+// (.kacheln-klein in style.css)
+const SMALL_TILE_PX = 120;
 
 // Setzt die Icons in den Schaltflächen, die im HTML stehen
 for (const element of document.querySelectorAll('[data-icon]')) {
@@ -835,6 +838,8 @@ function addScreenTile(participant) {
         if (tile.video.videoWidth && tile.video.videoHeight) {
             slot.style.setProperty('--bildbreite', String(tile.video.videoWidth));
             slot.style.setProperty('--bildhoehe', String(tile.video.videoHeight));
+            // Ein hochkantes Bild lässt den Kamerabildern darunter weniger Höhe
+            layoutTiles();
         }
     });
     tiles.set(key, tile);
@@ -910,7 +915,8 @@ function removeTiles(participant) {
 
 function layoutTiles() {
     const all = [...tiles.values()];
-    const hasScreen = all.some((tile) => tile.screen);
+    const screen = all.find((tile) => tile.screen);
+    const hasScreen = Boolean(screen);
     tilesEl.classList.toggle('has-screen', hasScreen);
     const count = all.filter((tile) => !tile.screen).length;
     tilesEl.dataset.count = String(count);
@@ -921,20 +927,35 @@ function layoutTiles() {
     // Flach quer (Handy quer) mit geteiltem Bild: Bild links, die Kamerabilder rechts
     // daneben. Größe und Spaltenzahl rechnet fitStrip (derselbe Fensterfall wie in
     // style.css, der Block für flache Fenster; dort gelten die beiden Maße)
-    if (hasScreen) {
-        if (!window.matchMedia(FLAT_LANDSCAPE).matches) return;
+    if (hasScreen && window.matchMedia(FLAT_LANDSCAPE).matches) {
         const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
         const cap = PREVIEW_REM * rem;
-        const fit = fitStrip({ count, maxWidth: 2 * cap + gap, maxHeight: tileStrip.clientHeight, gap, cap });
+        // Bei vielen Personen darf der Streifen breiter werden, sonst wären die Bilder winzig
+        const maxWidth = Math.max(2 * cap + gap, tilesEl.clientWidth * 0.4);
+        const fit = fitStrip({ count, maxWidth, maxHeight: tileStrip.clientHeight, gap, cap });
         tileStrip.style.setProperty('--vorschau-spalten', String(fit.columns));
         tileStrip.style.setProperty('--vorschau-breite', `${fit.tileWidth}px`);
+        tilesEl.classList.toggle('kacheln-klein', fit.tileWidth < SMALL_TILE_PX);
         return;
     }
 
-    // Ohne geteiltes Bild wird die Kachelbreite aus der Fläche gerechnet. Mit geteiltem
-    // Bild haben die kleinen Kamerabilder feste Maße (siehe style.css)
+    // Sonst stehen die Kamerabilder unter dem geteilten Bild. Es bekommt höchstens 60 % der
+    // Höhe; im Rest müssen alle Kamerabilder Platz finden. Bei wenigen Personen gilt ihre
+    // feste Größe aus style.css, erst bei vielen werden sie so klein wie hier gerechnet
+    if (hasScreen) {
+        const ratio = screen.video.videoWidth && screen.video.videoHeight ? screen.video.videoWidth / screen.video.videoHeight : TILE_RATIO;
+        const width = tilesEl.clientWidth;
+        const screenHeight = Math.min(tilesEl.clientHeight * 0.6, width / ratio);
+        const fit = fitTiles({ count, width, height: tilesEl.clientHeight - gap - screenHeight, gap, fillShare: 1 });
+        tileStrip.style.setProperty('--vorschau-breite', `${fit.tileWidth}px`);
+        tilesEl.classList.toggle('kacheln-klein', fit.tileWidth < SMALL_TILE_PX);
+        return;
+    }
+
+    // Ohne geteiltes Bild wird die Kachelbreite aus der Fläche gerechnet
     const { tileWidth } = fitTiles({ count, width: tileStrip.clientWidth, height: tileStrip.clientHeight, gap });
     tileStrip.style.setProperty('--kachel-breite', `${tileWidth}px`);
+    tilesEl.classList.toggle('kacheln-klein', tileWidth < SMALL_TILE_PX);
 }
 
 // Ändert sich die Fläche (Fenster, Drehung des Handys, Chat), rechnet die Wand neu

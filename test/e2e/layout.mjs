@@ -214,4 +214,50 @@ export async function run({ env, t, check }) {
     await f.waitFor(`document.getElementById('alone-copy').textContent.includes('Link kopiert')`, { label: 'Handy: Link kopiert' });
     check('am Handy kopiert „Link kopieren" den Link', (await f.evaluate('window.__meetE2E.kopie')) === `${env.baseUrl}/${meeting.code}`, await f.evaluate('window.__meetE2E.kopie'));
     await t.close(finn);
+
+    // ─── Volles Meeting mit 20 Personen ───
+    // Anna sieht zu und teilt am Ende; die übrigen 19 sind Tabs in einem einzigen Browser.
+    // Der Server lässt je Adresse 20 Beitritte in der Minute zu, darum vorher die Pause
+    await sleep(61_000);
+    env.setMaxParticipants(20);
+    const big = await env.createMeeting({ minutes: 30 });
+    const host = await t.enter('Anna', big.code);
+    const guests = await t.open('Gast 2', { url: `${env.baseUrl}/${big.code}` });
+    for (let number = 2; number <= 20; number += 1) {
+        const tab = number === 2 ? guests.page : await guests.browser.open(`${env.baseUrl}/${big.code}`);
+        tab.autoAcceptDialogs = true;
+        await tab.waitFor('document.readyState === "complete" && !!document.getElementById("name-input")', { label: `Gast ${number}: Einstiegsseite` });
+        await tab.evaluate(`document.getElementById('name-input').value = 'Gast ${number}'; document.getElementById('join-form').requestSubmit()`);
+        await tab.waitFor(`!document.getElementById('room-view').hidden && document.getElementById('overlay').hidden`, { label: `Gast ${number} im Raum`, timeout: 40_000 });
+    }
+    const h = host.page;
+    await h.waitFor(`document.querySelectorAll('#tiles .tile').length === 20`, { label: '20 Kacheln', timeout: 20_000 });
+    const people = await h.evaluate(`document.getElementById('room-people').textContent.trim()`);
+    check('20 Personen: die Kopfzeile zählt alle', people === '20 / 20', people);
+    for (const [w, height, phone] of SIZES) {
+        await h.setViewport(w, height, { phone });
+        await sleep(1300);
+        const m = await h.evaluate(MEASURE);
+        const failed = problems(m, { minTile: 30 });
+        if (m.tiles.length !== 20) failed.push(`${m.tiles.length} Kacheln statt 20`);
+        if (m.header.at(-1)[3] > 30) failed.push(`„20 / 20" bricht in der Kopfzeile um (${m.header.at(-1)[3]} px hoch)`);
+        check(`20 Personen ${label(w, height, phone)}: alle vollständig auf der Bühne`, failed.length === 0, failed.slice(0, 4).join('; '));
+        if (process.env.MEET_E2E_BILDER) await h.screenshot(`${process.env.MEET_E2E_BILDER}/wand-${w}.png`);
+    }
+    await h.setViewport(1280, 820);
+    await h.click('#toggle-screen');
+    await h.waitFor(`document.querySelector("#tiles .tile-screen video")?.videoWidth > 0`, { label: 'Bildschirm wird geteilt' });
+    for (const [w, height, phone] of SIZES) {
+        await h.setViewport(w, height, { phone });
+        await sleep(1300);
+        const m = await h.evaluate(MEASURE);
+        const failed = problems(m, { minTile: 20 });
+        if (m.tiles.length !== 21) failed.push(`${m.tiles.length} Kacheln statt 21 (Bild und 20 Kameras)`);
+        // Die kleinen Kamerabilder dürfen dem geteilten Bild nicht den Platz nehmen
+        const [, , screenWidth, screenHeight] = m.tiles[0];
+        if (screenWidth < m.stage[2] * 0.4 && screenHeight < m.stage[3] * 0.5) failed.push(`das geteilte Bild ist zu klein (${screenWidth}×${screenHeight}, Bühne ${m.stage})`);
+        check(`20 Personen und geteilter Bildschirm ${label(w, height, phone)}: alles vollständig`, failed.length === 0, failed.slice(0, 4).join('; '));
+        if (process.env.MEET_E2E_BILDER) await h.screenshot(`${process.env.MEET_E2E_BILDER}/schirm-${w}.png`);
+    }
+    env.setMaxParticipants(5);
 }

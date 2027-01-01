@@ -24,7 +24,7 @@ describe('loadConfig', () => {
         );
         assert.equal(config.adminUser, 'admin');
         assert.equal(config.adminPasswordHash, base.ADMIN_PASSWORD_HASH);
-        assert.equal(config.maxParticipants, 5);
+        assert.equal(config.maxParticipants, 20);
         assert.equal(config.limits, limits);
         assert.deepEqual(config.issues, []);
     });
@@ -79,10 +79,12 @@ describe('loadConfig', () => {
             assert.equal(loadConfig({ ...base, PORT }).port, expected, `PORT=${PORT}`);
         }
         for (const [MAX_PARTICIPANTS, expected] of [
-            ['9', 5],
+            ['9', 9],
+            ['20', 20],
+            ['50', 20],
             ['1', 2],
             ['0', 2],
-            ['abc', 5],
+            ['abc', 20],
         ]) {
             assert.equal(loadConfig({ ...base, MAX_PARTICIPANTS }).maxParticipants, expected, `MAX_PARTICIPANTS=${MAX_PARTICIPANTS}`);
         }

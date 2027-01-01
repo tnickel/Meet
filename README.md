@@ -2,7 +2,7 @@
 
 Videomeetings im Browser: Gäste geben ihren Namen und eine Meeting-Zahl
 ein und sind drin. Meetings legt nur die Verwaltung an, sie gelten für einen festen
-Zeitraum oder permanent, und höchstens 5 Personen nehmen teil.
+Zeitraum oder permanent, und höchstens 20 Personen nehmen teil.
 
 Ton und Bild laufen über einen LiveKit-Server ([Apache 2.0](https://github.com/livekit/livekit)),
 der auf dem eigenen Server läuft. Außer dem Server ist kein Anbieter beteiligt.
@@ -32,7 +32,7 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
 - Schutz vor dem Erraten der Meeting-Zahl: Nach 3 falschen Zahlen ist die Adresse 5
   Minuten gesperrt, dann 60 Minuten, dann jeweils 24 Stunden (in der Verwaltung
   einstellbar); dazu eine Grenze für alle Adressen zusammen (100 falsche je Minute)
-- Höchstens 5 Personen pro Meeting, von LiveKit serverseitig durchgesetzt
+- Höchstens 20 Personen pro Meeting, von LiveKit serverseitig durchgesetzt
 - Mikrofon, Kamera, Bildschirm teilen (mit Ton des geteilten Tabs, Vollbild des
   geteilten Bilds), Text-Chat, Geräteauswahl mit Anzeige, ob das Mikrofon etwas
   aufnimmt. Am Handy eingerichtet für hochkant und quer, auch mit fünf Personen; im

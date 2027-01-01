@@ -20,7 +20,7 @@ room:
   # Räume legt ausschließlich das Meet-Backend an. So kann ein veraltetes Token
   # keinen bereits beendeten Raum wieder aufmachen.
   auto_create: false
-  max_participants: 5
+  max_participants: 20
 
 # Relay für Teilnehmer in sehr strengen Netzen (z. B. Firmennetze). Braucht ein
 # Zertifikat für die Domain unten; kopiert wird es durch deploy/livekit-certs.sh.

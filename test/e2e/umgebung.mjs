@@ -222,7 +222,15 @@ logging:
         if (!keepDir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     };
 
+    // Die meisten Prüfungen laufen mit höchstens 5 Personen je Meeting, damit ein volles
+    // Meeting nicht 20 Browser braucht. Gilt für Meetings, die danach betreten werden
+    const setMaxParticipants = (max) => {
+        appConfig.maxParticipants = max;
+        livekit.maxParticipants = max;
+    };
+
     return {
+        setMaxParticipants,
         // Für den Browser
         baseUrl,
         // Für Aufrufe aus Node: localhost wählt dort teils IPv6, die Anwendung hört nur

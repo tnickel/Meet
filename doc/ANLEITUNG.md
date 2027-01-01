@@ -2,7 +2,7 @@
 
 Videomeetings im Browser: Gäste geben ihren Namen und eine Meeting-Zahl ein
 und sind drin. Meetings legst du in der Verwaltung an, sie gelten für einen festen
-Zeitraum, und höchstens 5 Personen nehmen teil.
+Zeitraum, und höchstens 20 Personen nehmen teil (bis 0.12.2 waren es 5).
 
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
@@ -76,6 +76,17 @@ WLAN schnell. Der Preis: Der Server trägt den ganzen Verkehr. Grob gerechnet mu
 bei 5 Personen mit Kamera im ungünstigsten Fall um die 30 Mbit/s verschicken. Meist ist
 es deutlich weniger, weil jeder nur die Bildgröße bekommt, die in seine Kachel passt
 (siehe [Bildqualität bei schwacher Verbindung](#bildqualität-bei-schwacher-verbindung)).
+
+Bei 20 Personen mit Kamera empfängt jeder 19 Bilder, der Server verschickt also 380.
+Gerechnet, nicht gemessen:
+
+| Alle 20 sehen | Empfang je Person | Server verschickt |
+|---|---|---|
+| kleine Kacheln (Handy, Laptop; Stufe 320 × 180) | rund 3 Mbit/s | rund 60 Mbit/s |
+| mittlere Kacheln (großer Bildschirm; Stufe 640 × 360) | rund 9 Mbit/s | rund 170 Mbit/s |
+
+Das Hochladen bleibt je Person gleich, es ist immer nur das eigene Bild. Wird es eng,
+hilft Kamera aus am meisten: Jede ausgeschaltete Kamera spart 19 Ströme.
 
 | Verbindung | Weg | Wofür |
 |---|---|---|
@@ -172,7 +183,7 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
 | Verwaltung | Anmeldung, die Versionsangabe auf der Anmeldung und im Dashboard, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
-| Anordnung am Bildschirm | 1 bis 5 Personen in elf Fenstergrößen vom Handy bis zum großen Bildschirm, ohne und mit geteiltem Bildschirm: nichts ragt über die Bühne. Dazu das Handy hochkant und quer, allein im Raum |
+| Anordnung am Bildschirm | 1 bis 5 Personen in elf Fenstergrößen vom Handy bis zum großen Bildschirm, ohne und mit geteiltem Bildschirm: nichts ragt über die Bühne. Dasselbe mit 20 Personen in einem vollen Meeting. Dazu das Handy hochkant und quer, allein im Raum |
 
 Kommt im Browser eine Meldung an, steht im Lauf-Ordner (siehe unten) in
 `meldungen-im-browser.json` auch, in welcher Gruppe und zu welcher Uhrzeit sie
@@ -468,7 +479,7 @@ Hintergrund, Bildschirm teilen, Chat, Geräte, Verlassen.
 
 | Lage | Anordnung |
 |---|---|
-| Hochkant | die Kamerabilder untereinander, in voller Breite. Bei fünf Personen auf breiteren Handys zwei nebeneinander |
+| Hochkant | die Kamerabilder untereinander, in voller Breite. Bei fünf Personen auf breiteren Handys zwei nebeneinander, bei zwanzig drei |
 | Quer | in ein bis zwei Reihen, so groß wie Platz ist; bei fünf Personen meist drei oben, zwei unten. „Verlassen" bleibt sichtbar |
 | Quer, jemand teilt seinen Bildschirm | das geteilte Bild links, so groß wie möglich; die Kamerabilder rechts daneben in ein bis drei Spalten, auch zu fünft vollständig sichtbar |
 | Hochkant, jemand teilt seinen Bildschirm | das geteilte Bild oben, die Kamerabilder klein darunter |
@@ -477,8 +488,9 @@ Die Seite rechnet für jedes Fenster neu aus, wie die Kamerabilder am größten 
 trotzdem alle vollständig auf den Bildschirm passen. Nach jeder Änderung des Fensters
 (Drehen, ein- oder ausgeblendete Adresszeile) rechnet sie sofort und bis zu einer Sekunde
 später noch zweimal nach, damit kein Zwischenstand stehen bleibt. Das wurde für 1 bis 5
-Personen in elf Fenstergrößen vom kleinen Handy bis zum großen Bildschirm ausgemessen,
-ohne und mit geteiltem Bildschirm.
+Personen und für 20 in elf Fenstergrößen vom kleinen Handy bis zum großen Bildschirm
+ausgemessen, ohne und mit geteiltem Bildschirm. Zu zwanzigst sind die Kacheln am Handy
+klein (rund 100 × 55), passen aber alle ohne Rollen auf den Bildschirm.
 
 - Einen geteilten Bildschirm am Handy anschauen geht quer besser als hochkant.
 - Die Kopfzeile zeigt auf schmalen Bildschirmen (bis 720 Pixel breit) das Ende nur als
@@ -706,7 +718,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 
 | Regel | Wert | Eingestellt in |
 |---|---|---|
-| Personen je Meeting | höchstens 5. Die 6. Person bekommt „Dieses Meeting ist voll" | `MAX_PARTICIPANTS` in `.env` (2 bis 5) |
+| Personen je Meeting | höchstens 20. Die 21. Person bekommt „Dieses Meeting ist voll" | `MAX_PARTICIPANTS` in `.env` (2 bis 20) |
 | Geplante Dauer eines Meetings | 5 Minuten bis 24 Stunden, oder permanent | `server/config.js` (`limits`) |
 | Vor dem Anfang | kein Beitritt, die Meldung nennt den Anfang. Wer es versucht, steht mit Namen im Protokoll und in der Verwaltung bei diesem Meeting (siehe „Name") | – |
 | Nach dem geplanten Ende | läuft weiter, solange jemand drin ist, und schließt 60 Sekunden nach dem Letzten. Ist zum Ende niemand drin, schließt es sofort | `server/scheduler.js`, `overtimeEmptySeconds` in `server/config.js` |
@@ -1185,7 +1197,7 @@ sich genommen kein Grund zum Handeln:
 
 - `UDP receive buffer is too small for a production set-up` steht bei jedem Start von
   LiveKit. Der Server hat kleinere UDP-Puffer, als LiveKit für große Besprechungen
-  empfiehlt. Ob die Größe für fünf Personen ausreicht, ist nicht gemessen; merken würde
+  empfiehlt. Ob die Größe für zwanzig Personen ausreicht, ist nicht gemessen; merken würde
   man es an Paketverlust in der Verbindungsanzeige.
 - `TLS handshake failed: tls: first record does not look like a TLS handshake` und
   Ähnliches am Relay-Port 5349 kommen von Scan-Programmen aus dem Internet, die offene
@@ -1363,7 +1375,7 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 | „Kein Meeting mit dieser Zahl gefunden." | Zahl vertippt, oder das Meeting ist älter als 30 Tage |
 | „Das Meeting beginnt am …" | zu früh. Der Gast muss bis zum Anfang warten |
 | „Dieses Meeting ist beendet." | Zeitraum um oder in der Verwaltung beendet. Neues Meeting anlegen |
-| „Dieses Meeting ist voll" | 5 Personen sind drin. Es muss erst jemand verlassen |
+| „Dieses Meeting ist voll" | 20 Personen sind drin. Es muss erst jemand verlassen |
 | „Zu viele Versuche. Bitte kurz warten." | Begrenzung der Beitrittsversuche, siehe [Regeln und Grenzen](#regeln-und-grenzen). Eine Minute warten |
 | „Teilnehmen" bleibt grau, darunter steht „Das Programm der Seite wird noch geladen" | die Programmdatei (654 KB, gepackt rund 180 KB) ist noch nicht ganz da. Bei sehr langsamer Leitung – am 13.12.2026 über ein VPN mit 2 bis 4 KB in der Sekunde – dauert das über eine Minute; Warten hilft, Klicken vorher nicht. Wird die Schaltfläche nach zwei Minuten nicht frei: Seite neu laden oder das VPN abschalten. Im Zugriffsprotokoll von nginx (`meet_access.log`) zeigt sich so eine Leitung als Folge von Zeilen mit `206` bei `/js/app.bundle.js` |
 | Auf der Einstiegsseite fehlt der Punkt mit dem Zustand des Meetings | harmlos, der Beitritt leidet nicht darunter. Entweder fragte diese Adresse in der letzten Minute nach mehr als sechs verschiedenen Zahlen (etwa nach vielen Vertippern oder hinter einem Router, hinter dem viele Teilnehmer sitzen) – dann steht `Zustandsabfrage ausgebremst` im Protokoll von `app` – oder der Server antwortete gerade nicht. Die Seite fragt von selbst weiter, meist ist der Punkt nach einer Minute wieder da |
@@ -1483,7 +1495,7 @@ Alle Einstellungen stehen in `.env`. Nach einer Änderung auf dem Server: `docke
 | `ADMIN_USER` | `admin` | `admin` | Benutzername der Verwaltung |
 | `ADMIN_PASSWORD_HASH` | von `npm run setup` | von `npm run hash-password` | Passwort der Verwaltung als Hash |
 | `SESSION_SECRET` | von `npm run setup` | `openssl rand -hex 48` | Schlüssel für die Anmeldung; ändern meldet alle ab |
-| `MAX_PARTICIPANTS` | 5 | 5 | 2 bis 5 |
+| `MAX_PARTICIPANTS` | 20 | 20 | 2 bis 20 |
 
 Feste Werte stehen in `server/config.js` bei `limits`: 5 Minuten bis 24 Stunden
 Zeitraum, 50 offene Meetings, 8 Stunden Anmeldung, 30 Tage Aufbewahrung.
@@ -1598,7 +1610,7 @@ und Ton in unsichtbaren Chrome-Fenstern.
   Stufe auf anderen Grafikkarten ist als den beiden gemessenen.
 - **Docker und der Server auf Dauer.** Gebaut, gestartet und mit zwei Personen in einem
   Meeting geprüft sind die Container am 13.12.2026, ebenso die nginx-Dateien und der
-  Hook. Nicht gemessen: der Speicherbedarf über Stunden, fünf Personen gleichzeitig, ein
+  Hook. Nicht gemessen: der Speicherbedarf über Stunden, mehr als zwei Personen gleichzeitig, ein
   Neustart des ganzen Servers (ob Container, nginx und der Zeitdienst von selbst wieder
   laufen) und ob die UDP-Puffer des Servers groß genug sind, die LiveKit bei jedem Start
   bemängelt.
@@ -1674,7 +1686,8 @@ und Ton in unsichtbaren Chrome-Fenstern.
   und Bild trägt, ist von außen erzwungen und gemessen (13.12.2026). Nicht gemessen ist
   ein echtes Firmennetz. Der Relay hilft dort nur, wenn das Netz UDP zu 3478 durchlässt;
   der Relay über TLS wirkt nicht (Schritt 5).
-- **Auslastung des Servers** mit 5 Personen gleichzeitig.
+- **Auslastung des Servers** mit 20 Personen gleichzeitig. Im Test waren 20 Personen nur auf
+  dem eigenen Rechner in einem Meeting, mit künstlichem Bild.
 - **Die Abfrage bei `npm run hash-password`**, wenn du das Passwort von Hand eintippst.
   Getestet wurde nur die Variante mit weitergereichter Eingabe.
 - **Der Dateiauswahl-Dialog für ein eigenes Hintergrundbild** und die Ablehnung eines
