@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { HINTERGRUND_STUFE } from './browser.mjs';
-import { controlState, inRoom, picture, showsBody, showsFace, sleep, standsOut, tileState } from './helfer.mjs';
+import { allTracksEnded, controlState, inRoom, picture, showsBody, showsFace, sleep, standsOut, tileState } from './helfer.mjs';
 
 export const title = 'Geräte und Hintergrund';
 
@@ -70,6 +70,36 @@ const serverMicrophone = async (env, code, name) => {
         .filter((track) => track.source === 'MICROPHONE');
     return { count: microphones.length, stumm: microphones.some((track) => track.muted) };
 };
+
+// Hat die Person auch nur einen Augenblick ihren echten Raum gezeigt? Merkt sich ab jetzt bei ihr
+// jede Videospur, die zu den anderen hinausgeht (roh: direkt von der Kamera, ohne Erkennung) ...
+const merkeGesendetes = (page) =>
+    page.evaluate(`(() => {
+        if (window.__gesendet) return void (window.__gesendet.length = 0);
+        window.__gesendet = [];
+        const merke = (track) => track?.kind === 'video' && window.__gesendet.push(track instanceof MediaStreamTrackGenerator ? 'fertig' : 'roh');
+        const { addTransceiver } = RTCPeerConnection.prototype;
+        RTCPeerConnection.prototype.addTransceiver = function (track, ...rest) { merke(track); return addTransceiver.call(this, track, ...rest); };
+        const { replaceTrack } = RTCRtpSender.prototype;
+        RTCRtpSender.prototype.replaceTrack = function (track) { merke(track); return replaceTrack.call(this, track); };
+    })()`);
+const gesendetes = (page) => page.evaluate('window.__gesendet.join()');
+// ... und bei einer anderen alle 40 ms die Farbe in der Ecke ihres Bilds
+const merkeEcken = (page, name) =>
+    page.evaluate(`(() => {
+        clearInterval(window.__eckenUhr);
+        const ecken = (window.__ecken = []);
+        const canvas = Object.assign(document.createElement('canvas'), { width: 32, height: 18 });
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        window.__eckenUhr = setInterval(() => {
+            const video = [...document.querySelectorAll('#tiles .tile:not(.tile-screen)')].find((el) => el.querySelector('.tile-name').textContent === ${JSON.stringify(name)})?.querySelector('video');
+            if (!video?.srcObject || !video.videoWidth || video.readyState < 2) return;
+            context.drawImage(video, 0, 0, 32, 18);
+            const { data } = context.getImageData(2, 2, 4, 3);
+            ecken.push([0, 1, 2].map((kanal) => Math.round(data.filter((_, i) => i % 4 === kanal).reduce((summe, wert) => summe + wert, 0) / (data.length / 4))));
+        }, 40);
+    })()`);
+const ecken = (page) => page.evaluate('JSON.stringify(window.__ecken)').then((text) => JSON.parse(text));
 
 export async function run({ env, t, check }) {
     const meeting = await env.createMeeting({ minutes: 30 });
@@ -321,6 +351,20 @@ export async function run({ env, t, check }) {
         await a.waitFor(`window.__meetHintergrund.bilder > ${jetzt.bilder + 3}`, { label: `${wert} rechnet mit stärkerem Weichzeichner`, timeout: 60_000 });
         check(`fertige Lösung „${wert}": rechnet nach dem Verstellen des Weichzeichners ohne Fehler weiter`, (await erkennung(a)).fehler === erst.fehler);
         await a.evaluate(`localStorage.removeItem('meet:hintergrund-regler'); document.getElementById('regler-unschaerfe').value = 12; document.getElementById('regler-unschaerfe').dispatchEvent(new Event('input', { bubbles: true }))`);
+        // Kamera aus und wieder an: Der Filter bleibt geladen und rechnet an ihr weiter
+        await merkeGesendetes(a);
+        for (const an of ['false', 'true']) {
+            await a.evaluate(`document.getElementById('toggle-camera').click()`);
+            await a.waitFor(`document.getElementById('toggle-camera').getAttribute('aria-pressed') === '${an}'`, { label: `${wert}: Kamera ${an === 'true' ? 'an' : 'aus'}`, timeout: 60_000 });
+        }
+        const danach = await erkennung(a);
+        await a.waitFor(`window.__meetHintergrund.bilder > ${danach.bilder + 5}`, { label: `${wert} rechnet nach dem Wiedereinschalten der Kamera`, timeout: 60_000 });
+        const bild = await seenByBen();
+        check(
+            `fertige Lösung „${wert}": rechnet nach „Kamera aus" und „an" weiter, ohne dass der Raum zu sehen war`,
+            (await gesendetes(a)) === 'fertig' && (await erkennung(a)).fehler === erst.fehler && bild?.backgroundSharpness < klar.backgroundSharpness * 0.5,
+            JSON.stringify({ gesendet: await gesendetes(a), vorher: erst.fehler, jetzt: await erkennung(a), schaerfe: bild?.backgroundSharpness }),
+        );
         if (process.env.MEET_BILD && wert === 'litematte') {
             await a.evaluate(`document.getElementById('hintergrund-fein').scrollIntoView({ block: 'start' })`);
             await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-fertig.png'));
@@ -417,6 +461,10 @@ export async function run({ env, t, check }) {
     // Erkennung von vor dem Verlassen bleibt in der Seite stehen, bis die neue Erkennung ihren
     // eigenen hinstellt: merken, um den neuen von ihm zu unterscheiden
     await a.evaluate('window.__meetHintergrundVorher = window.__meetHintergrund');
+    // Annas Raum ist rot, ihr Hintergrundbild blau: Kein einziges rotes Bild darf ankommen
+    const rot = ([red, , blue]) => red - blue > 20;
+    await merkeGesendetes(a);
+    await merkeEcken(ben, 'Anna');
     await t.leave(a);
     await ben.waitFor(`document.querySelectorAll('#tiles .tile').length === 1`);
     await a.type('#code-input', meeting.code);
@@ -437,6 +485,26 @@ export async function run({ env, t, check }) {
         JSON.stringify(wiederEigen),
     );
 
+    const beitritt = await ecken(ben);
+    check('beim Beitritt geht nie das rohe Kamerabild hinaus', (await gesendetes(a)) === 'fertig', await gesendetes(a));
+    check('beim Beitritt sehen die anderen vom ersten Bild an den Hintergrund, nicht den Raum', beitritt.length > 5 && !beitritt.some(rot), `${beitritt.length} Bilder, zuerst ${beitritt[0]}, rot: ${beitritt.filter(rot).length}`);
+
+    // Kamera aus und wieder an: Auch dabei darf der Raum nicht durchblitzen
+    const kamera = async (an) => {
+        await a.click('#toggle-camera');
+        await a.waitFor(`document.getElementById('toggle-camera').getAttribute('aria-pressed') === '${an}'`, { label: `Kamera ${an ? 'an' : 'aus'}`, timeout: 60_000 });
+    };
+    await merkeGesendetes(a);
+    await merkeEcken(ben, 'Anna');
+    await kamera(false);
+    const anfang = Date.now();
+    await kamera(true);
+    const dauer = Date.now() - anfang;
+    const nachKamera = await seenByBen();
+    const wechsel = await ecken(ben);
+    check('Kamera aus und wieder an: kein rohes Kamerabild, kein Bild vom Raum', !/roh/.test(await gesendetes(a)) && wechsel.length > 5 && !wechsel.some(rot), `gesendet: ${await gesendetes(a)}; rot: ${wechsel.filter(rot).length} von ${wechsel.length}`);
+    check('Kamera aus und wieder an: der Hintergrund ist gleich wieder da', nachKamera?.background.every((channel, index) => Math.abs(channel - own[index]) <= 25) && (await tileState(ben, 'Anna'))?.frames > 5, `${JSON.stringify(nachKamera)}, nach ${dauer} ms`);
+
     await a.click('#toggle-hintergrund');
     await a.waitFor(`document.getElementById('hintergrund-dialog').open`);
     await choose(a, 'Ohne');
@@ -449,7 +517,93 @@ export async function run({ env, t, check }) {
     );
     check('Ohne: die Schaltfläche zeigt keinen aktiven Hintergrund', (await backgroundPressed(a)) === 'false');
 
+    // Der Hintergrund kommt erst dazu, als die Kamera aus ist
     await a.click('#hintergrund-close');
+    await kamera(false);
+    await a.click('#toggle-hintergrund');
+    await a.waitFor(`document.getElementById('hintergrund-dialog').open`);
+    await choose(a, 'Eigenes Bild');
+    await settled(a, 'Eigenes Bild');
+    await a.click('#hintergrund-close');
+    await merkeGesendetes(a);
+    await merkeEcken(ben, 'Anna');
+    await kamera(true);
+    const dazu = await seenByBen();
+    const dazuEcken = await ecken(ben);
+    check(
+        'Hintergrund bei ausgeschalteter Kamera gewählt: Beim Einschalten sehen die anderen nur ihn',
+        !/roh/.test(await gesendetes(a)) && dazu?.background.every((channel, index) => Math.abs(channel - own[index]) <= 25) && !dazuEcken.some(rot),
+        `gesendet: ${await gesendetes(a)}; ${JSON.stringify(dazu)}; rot: ${dazuEcken.filter(rot).length} von ${dazuEcken.length}`,
+    );
+
+    // ─── Der Hintergrund lädt lange ───
+    // Fritz hat eine langsame Leitung: Die Dateien der Erkennung kommen erst, wenn der Test sie
+    // freigibt. So lange bleibt seine Kamera aus, und er erfährt, warum
+    const fritz = await t.open('Fritz', {
+        url: `${env.baseUrl}/${meeting.code}`,
+        hue: 0,
+        init: `localStorage.setItem('meet:hintergrund', '{"typ":"bild","id":"ozean"}'); { const echt = window.fetch; const frei = new Promise((weiter) => (window.__freigeben = weiter)); window.fetch = async (...args) => { if (/\\/hintergrund\\//.test(String(args[0]?.url ?? args[0]))) { window.__gehalten = true; await frei; if (sessionStorage.getItem('kaputt')) throw new TypeError('Failed to fetch'); } return echt(...args); }; }`,
+    });
+    const f = fritz.page;
+    const warten = async () => {
+        await f.waitFor(`/Hintergrund wird geladen/.test(document.getElementById('banner').textContent) && !document.getElementById('banner').hidden`, { label: 'Hinweis, dass der Hintergrund lädt', timeout: 30_000 });
+        await f.waitFor('window.__gehalten === true', { label: 'Dateien der Erkennung zurückgehalten', timeout: 30_000 });
+    };
+    await f.type('#name-input', 'Fritz');
+    await f.click('#join-button');
+    await inRoom(f);
+    await warten();
+    await merkeGesendetes(f);
+    check('langsame Leitung: Die Kamera wartet auf den Hintergrund, die anderen sehen so lange den Anfangsbuchstaben', (await tileState(ben, 'Fritz'))?.noVideo === true && (await controlState(f, 'toggle-camera')).pressed === 'false' && (await controlState(f, 'toggle-mic')).pressed === 'true');
+    if (process.env.MEET_BILD) await f.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-wartet.png'));
+    // Ein Klick auf „Kamera" ändert daran nichts
+    await f.click('#toggle-camera');
+    await sleep(500);
+    check('langsame Leitung: Auch ein Klick auf „Kamera" schickt nicht das rohe Bild hinaus', (await gesendetes(f)) === '');
+    await f.evaluate('window.__freigeben()');
+    await f.waitFor(`document.getElementById('toggle-camera').getAttribute('aria-pressed') === 'true'`, { label: 'Kamera an, sobald der Hintergrund da ist', timeout: 60_000 });
+    await ben.waitFor(`[...document.querySelectorAll('#tiles .tile')].some((el) => el.querySelector('.tile-name').textContent === 'Fritz' && !el.classList.contains('no-video'))`, { label: 'Fritz ist zu sehen' });
+    check('langsame Leitung: Sobald der Hintergrund da ist, geht die Kamera von selbst an, mit ihm', (await gesendetes(f)) === 'fertig' && (await f.evaluate(`document.getElementById('banner').hidden`)), await gesendetes(f));
+
+    // Beim nächsten Mal will er nicht warten
+    await f.goto(`${env.baseUrl}/${meeting.code}`);
+    await f.waitFor('document.readyState === "complete" && !!document.getElementById("name-input")', { label: 'Fritz: Einstiegsseite' });
+    await f.type('#name-input', 'Fritz');
+    await f.click('#join-button');
+    await inRoom(f);
+    await warten();
+    await f.evaluate(`[...document.querySelectorAll('#banner button')].find((el) => el.textContent === 'Kamera ohne Hintergrund').click()`);
+    await f.waitFor(`document.getElementById('toggle-camera').getAttribute('aria-pressed') === 'true'`, { label: 'Kamera ohne Hintergrund an', timeout: 20_000 });
+    const ohne = await tileState(ben, 'Fritz');
+    check('langsame Leitung: „Kamera ohne Hintergrund" schaltet die Kamera gleich ein', ohne?.noVideo === false && ohne.frames > 5 && (await backgroundPressed(f)) === 'false', JSON.stringify(ohne));
+    await f.evaluate('window.__freigeben()');
+    await sleep(3000);
+    const spaeter = await tileState(ben, 'Fritz');
+    check('langsame Leitung: Der später geladene Hintergrund bleibt aus, das Bild läuft weiter', spaeter?.frames > 5 && (await backgroundPressed(f)) === 'false' && (await picture(ben, 'Fritz'))?.backgroundSharpness > 2, JSON.stringify([spaeter, await picture(ben, 'Fritz')]));
+
+    // Und wenn die Dateien gar nicht kommen: Die Kamera bleibt aus, statt den Raum zu zeigen
+    f.ignoreErrors(/Meet: |Hintergrund: |Failed to fetch/);
+    await f.evaluate(`sessionStorage.setItem('kaputt', '1')`);
+    await f.goto(`${env.baseUrl}/${meeting.code}`);
+    await f.type('#name-input', 'Fritz');
+    await f.click('#join-button');
+    await inRoom(f);
+    await warten();
+    // Währenddessen verlassen: Die Kamera wird gleich frei, nicht erst nach dem Laden
+    await t.leave(f);
+    check('langsame Leitung: Wer vorher verlässt, dessen Kamera ist gleich wieder frei', (await allTracksEnded(f)).live === 0, JSON.stringify(await allTracksEnded(f)));
+    await merkeGesendetes(f);
+    await f.evaluate('window.__freigeben()');
+    await f.type('#code-input', meeting.code);
+    await f.click('#join-button');
+    await inRoom(f);
+    await f.waitFor(`/lässt sich nicht einrichten/.test(document.getElementById('banner').textContent) && !document.getElementById('banner').hidden`, { label: 'Hinweis, dass der Hintergrund nicht lädt', timeout: 60_000 });
+    await sleep(500);
+    check('Hintergrund lädt nicht: Die Kamera bleibt aus, ein Hinweis sagt es', (await gesendetes(f)) === '' && (await controlState(f, 'toggle-camera')).pressed === 'false' && (await tileState(ben, 'Fritz'))?.noVideo === true);
+    await f.evaluate(`[...document.querySelectorAll('#banner button')].find((el) => el.textContent === 'Kamera ohne Hintergrund').click()`);
+    await f.waitFor(`document.getElementById('toggle-camera').getAttribute('aria-pressed') === 'true' && document.getElementById('banner').hidden`, { label: 'Kamera ohne Hintergrund an', timeout: 20_000 });
+    check('Hintergrund lädt nicht: „Kamera ohne Hintergrund" schaltet sie ein', (await tileState(ben, 'Fritz'))?.frames > 5);
+    await t.close(fritz);
 
     // ─── Standardfilter ohne brauchbare Grafikkarte ───
     // Emil hat beim letzten Mal den Weichzeichner gewählt und keinen Filter von Hand. Sein Browser

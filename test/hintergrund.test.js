@@ -393,18 +393,59 @@ describe('Erkennung an der Kamera', () => {
         assert.equal(camera.getProcessor(), module.created[0]);
     });
 
-    it('stoppt die Erkennung bei ausgeschalteter Kamera, ohne die Wahl zu vergessen', async () => {
-        const { manager, camera, module } = createSetup();
+    it('behält die Erkennung bei ausgeschalteter Kamera, damit beim Einschalten nicht der Raum zu sehen ist', async () => {
+        const camera = createCamera();
+        let on = true;
+        const module = createModule();
+        const manager = createBackgroundManager({
+            getCameraTrack: () => (on ? camera : undefined),
+            loadCatalog: async () => parseCatalog([{ id: 'studio', name: 'Studio', datei: 'studio.png' }]),
+            loadModule: async () => module,
+        });
 
         await manager.select(BLUR);
-        await manager.pause();
+        on = false;
+        await manager.apply();
+        assert.equal(camera.getProcessor(), module.created[0]);
+        // Eine andere Wahl gilt schon, bevor die Kamera wieder angeht
+        assert.equal(await manager.select({ typ: 'bild', id: 'studio' }), true);
+        assert.equal(module.created[0].switches.at(-1).mode, 'virtual-background');
+        // „Ohne" nimmt sie auch bei ausgeschalteter Kamera ab
+        assert.equal(await manager.select(OFF), true);
         assert.equal(camera.getProcessor(), null);
         assert.equal(manager.isApplied, false);
-        assert.equal(manager.choice, BLUR);
+    });
 
-        await manager.apply();
-        assert.equal(module.created.length, 2);
-        assert.equal(camera.getProcessor(), module.created[1]);
+    it('richtet den Hintergrund an einer Kamera ein, deren Bild noch nicht hinausgeht', async () => {
+        const waiting = createCamera();
+        const module = createModule();
+        const storage = createStorage();
+        writeChoice(storage, BLUR);
+        const manager = createBackgroundManager({ getCameraTrack: () => undefined, loadCatalog: async () => [], loadModule: async () => module, storage });
+
+        assert.equal(await manager.apply(waiting), true);
+        assert.equal(waiting.getProcessor(), module.created[0]);
+        // Gleich danach sendet sie: Dieselbe Erkennung läuft weiter
+        await manager.apply(waiting);
+        assert.equal(module.created.length, 1);
+        assert.deepEqual(waiting.calls, ['setzen']);
+    });
+
+    it('meldet nichts mehr, wenn das Meeting während des Ladens verlassen wird', async () => {
+        const { manager, camera, events, storage } = createSetup();
+        camera.setProcessor = async () => {
+            await wait(10);
+            throw new Error('Spur beendet');
+        };
+
+        const applied = manager.select(BLUR);
+        await wait(1);
+        manager.reset();
+        assert.equal(await applied, false);
+        assert.deepEqual(events, ['beschaeftigt', 'fertig']);
+        // Die Wahl gilt beim nächsten Beitritt
+        assert.equal(manager.choice, BLUR);
+        assert.deepEqual(readChoice(storage), BLUR);
     });
 
     it('setzt bei einem Fehler auf "Ohne" zurück und stellt das Kamerabild wieder her', async () => {
@@ -488,7 +529,7 @@ describe('Erkennung an der Kamera', () => {
         assert.equal(manager.isApplied, false);
 
         await manager.select(BLUR);
-        await assert.doesNotReject(manager.pause());
+        await assert.doesNotReject(manager.select(OFF));
         assert.equal(manager.isApplied, false);
         assert.equal(events.filter((event) => event === 'Spur schon beendet').length, 2);
     });

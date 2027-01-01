@@ -211,6 +211,8 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
     // Reicht die Grafikkarte für den Standardfilter nicht, gilt „aus". Hier steht dann, welcher
     // Hintergrund gewünscht war und auf welcher Karte: { choice, karte }
     let tooWeak = null;
+    // Zählt die Besuche in Meetings (siehe reset)
+    let visit = 0;
     let queue = Promise.resolve();
     let modulePromise = null;
 
@@ -266,9 +268,13 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         report('weak', tooWeak);
     };
 
-    const apply = () =>
+    // Richtet die Wahl an der Kamera ein. pending: eine Kamera, deren Bild noch nicht hinausgeht (siehe
+    // startCamera in app.js); ohne Angabe die, die gerade sendet
+    const apply = (pending) =>
         run(async () => {
-            const track = getCameraTrack();
+            // Kamera aus: Die Erkennung bleibt an ihr. So geht beim Einschalten gleich das Bild mit
+            // Hintergrund hinaus und nicht erst der echte Raum
+            const track = pending ?? getCameraTrack() ?? active?.track;
             // Eine andere Kamera (neuer Beitritt): die alte Erkennung gab es mit ihr nicht mehr
             if (active && active.track !== track) active = null;
             if (!track || choice.typ === 'aus') {
@@ -276,6 +282,7 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
                 return true;
             }
             const current = choice;
+            const started = visit;
             report('busy', true);
             try {
                 const options = processorOptions(current, await imageSource(current));
@@ -303,6 +310,8 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
                 }
                 return true;
             } catch (error) {
+                // Das Meeting wurde inzwischen verlassen: Das geht niemanden mehr etwas an
+                if (visit !== started) return false;
                 if (error?.zuSchwach) {
                     await giveUp(error);
                     return false;
@@ -381,21 +390,19 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
             choice = parseChoice(next);
             tooWeak = null;
             writeChoice(storage, choice);
+            const started = visit;
             if (await apply()) return true;
+            // Während des Ladens verlassen: Die Wahl gilt beim nächsten Beitritt
+            if (visit !== started) return false;
             choice = OFF;
             writeChoice(storage, OFF);
             return false;
         },
         apply,
-        // Nimmt die Erkennung von der Kamera, die Auswahl bleibt gespeichert (etwa
-        // bei ausgeschalteter Kamera, damit niemand Rechenzeit verschwendet)
-        pause: () =>
-            run(async () => {
-                if (active) await release();
-            }),
         // Nach dem Verlassen des Meetings: die Kamera gibt es nicht mehr
         reset() {
             active = null;
+            visit += 1;
             // Beim nächsten Beitritt gilt wieder der gewünschte Hintergrund, oder es heißt wieder, dass
             // die Grafikkarte nicht reicht
             if (tooWeak) choice = tooWeak.choice;

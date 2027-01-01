@@ -328,6 +328,8 @@ const discarded = new WeakSet();
 // Wie lange ein nicht mehr gewollter Verbindungsaufbau höchstens auslaufen darf, bevor
 // er doch abgerissen wird
 const CANCEL_GRACE_MS = 20_000;
+// So lange darf der Hintergrund vor der Kamera laden, bevor ein Hinweis es erklärt
+const CAMERA_WAIT_MS = 700;
 // Paketzähler der letzten Messung, für den Verlust im Zeitraum dazwischen
 let lastStats = null;
 // Schlüssel (Identität bzw. Identität:screen) → Kachel
@@ -441,7 +443,7 @@ async function publishDevices() {
     // Während der Freigabe wurde der Raum verlassen: nichts mehr anzeigen
     if (room !== current) return;
     try {
-        await local().setCameraEnabled(true);
+        await enableCamera(current);
     } catch {
         denied.push('Kamera');
     }
@@ -458,6 +460,82 @@ async function publishDevices() {
         }, BANNER_DEVICES);
     } else {
         hideBanner(BANNER_DEVICES);
+    }
+}
+
+// Das laufende Einschalten der Kamera: { room, track, skip, done }. track: die Kamera, deren Bild
+// noch nicht hinausgeht, weil ihr Hintergrund erst lädt; skip: nicht länger darauf warten
+let cameraStart = null;
+
+// Schaltet die Kamera ein. Ein zweiter Aufruf währenddessen (etwa ein Klick auf „Kamera")
+// wartet auf denselben Vorgang
+function enableCamera(current) {
+    if (cameraStart?.room === current) return cameraStart.done;
+    const start = { room: current, track: null, skip: null };
+    cameraStart = start;
+    start.done = startCamera(start).finally(() => {
+        if (cameraStart === start) cameraStart = null;
+    });
+    return start.done;
+}
+
+// Ist ein Hintergrund gewählt, geht das Bild erst hinaus, wenn er läuft: Sonst sähen die anderen
+// so lange den echten Raum. Lässt er sich nicht einrichten, bleibt die Kamera aus. Nur wenn die
+// Grafikkarte für den Standardfilter nicht reicht, geht es ohne Hintergrund weiter, mit Hinweis
+async function startCamera(start) {
+    const me = start.room.localParticipant;
+    if (hintergrund.choice.typ === 'aus') return me.setCameraEnabled(true);
+
+    const waiting = setTimeout(() => {
+        if (room !== start.room) return;
+        showBanner('Dein Hintergrund wird geladen, danach geht deine Kamera an. Beim ersten Mal kann das etwas dauern.', start.track && { label: 'Kamera ohne Hintergrund', onClick: () => chooseHintergrund(OFF) }, BANNER_CAMERA);
+    }, CAMERA_WAIT_MS);
+    try {
+        const publication = me.getTrackPublication(Track.Source.Camera);
+        if (publication?.track) {
+            // Nur ausgeschaltet: Die Erkennung hängt noch an der Kamera und beginnt mit ihr neu,
+            // bevor ein Bild hinausgeht
+            if (publication.track.getProcessor()) {
+                try {
+                    return await publication.unmute();
+                } catch (error) {
+                    // Den Zugriff auf die Kamera verweigert der Browser mit einer DOMException
+                    if (error instanceof DOMException) throw error;
+                    console.error('Hintergrund:', error);
+                }
+            }
+            // Der Hintergrund kam erst bei ausgeschalteter Kamera dazu: mit einer neuen beginnen
+            await me.unpublishTrack(publication.track);
+        }
+        const [track] = await me.createTracks({ video: true });
+        if (room !== start.room) return track.stop();
+        start.track = track;
+        const skipped = new Promise((resolve) => {
+            start.skip = () => resolve(true);
+        });
+        const ready = await Promise.race([hintergrund.apply(track), skipped]);
+        // Währenddessen wurde der Raum verlassen: das Gerät gleich wieder freigeben
+        if (room !== start.room) return track.stop();
+        if (!ready && !hintergrund.tooWeak) {
+            track.stop();
+            showBanner('Dein Hintergrund lässt sich nicht einrichten. Deine Kamera bleibt aus, damit niemand deinen Raum sieht.', {
+                label: 'Kamera ohne Hintergrund',
+                onClick: async () => {
+                    await chooseHintergrund(OFF);
+                    publishDevices();
+                },
+            }, BANNER_HINTERGRUND);
+            return;
+        }
+        try {
+            await me.publishTrack(track, { source: Track.Source.Camera });
+        } catch (error) {
+            track.stop();
+            throw error;
+        }
+    } finally {
+        clearTimeout(waiting);
+        hideBanner(BANNER_CAMERA);
     }
 }
 
@@ -533,8 +611,6 @@ function bindRoomEvents(current) {
     on(RoomEvent.TrackMuted, (publication, participant) => {
         renderTile(tiles.get(participant.identity), participant);
         if (!participant.isLocal) return;
-        // Kamera aus: die Erkennung läuft nicht weiter, die Wahl bleibt aber gespeichert
-        if (publication.source === Track.Source.Camera) hintergrund.pause();
         syncControls();
     });
     on(RoomEvent.TrackUnmuted, (publication, participant) => {
@@ -682,7 +758,10 @@ async function teardown({ keepChat = false } = {}) {
     meterSource = null;
     meterTrack = null;
     meterAnalyser = null;
-    // Die Kamera des Raums gibt es nicht mehr, ihre Erkennung damit auch nicht
+    // Die Kamera des Raums gibt es nicht mehr, ihre Erkennung damit auch nicht. Eine, die noch auf
+    // ihren Hintergrund wartet, kennt der Raum nicht: selbst freigeben
+    cameraStart?.track?.stop();
+    cameraStart = null;
     hintergrund.reset();
 }
 
@@ -1085,6 +1164,8 @@ for (const [button, source] of CONTROL_ENTRIES) {
         try {
             // Das Mikrofon wird über den eigenen Weg eingeschaltet (siehe enableMicrophone)
             if (source === Track.Source.Microphone && !isOn(source)) await enableMicrophone(room);
+            // Ebenso die Kamera: nie ohne den gewählten Hintergrund (siehe startCamera)
+            else if (source === Track.Source.Camera && !isOn(source)) await enableCamera(room);
             else if (source === Track.Source.ScreenShare) await setScreenSharing(!isOn(source));
             else await local()[CONTROL_METHODS[source]](!isOn(source));
         } catch (error) {
@@ -1406,6 +1487,8 @@ const safeStorage = () => {
 
 const hintergrund = createBackgroundManager({
     getCameraTrack: () => {
+        // Eine Kamera, die auf ihren Hintergrund wartet, sendet noch nicht
+        if (cameraStart?.track) return cameraStart.track;
         const publication = local()?.getTrackPublication(Track.Source.Camera);
         // Bei ausgeschalteter Kamera läuft die Erkennung nicht
         const track = publication && !publication.isMuted ? publication.track : undefined;
@@ -1551,6 +1634,10 @@ function renderHintergrundGrid() {
 async function chooseHintergrund(value) {
     // select() merkt sich die Wahl sofort, das Einrichten dauert dagegen einen Moment
     const applied = hintergrund.select(value);
+    // „Ohne": Die Kamera muss nicht mehr auf den Hintergrund warten
+    if (value.typ === 'aus') cameraStart?.skip?.();
+    // Ein Hinweis zum bisherigen Hintergrund hat sich mit jeder neuen Wahl erledigt, auch mit „Ohne"
+    hideBanner(BANNER_HINTERGRUND);
     renderHintergrundGrid();
     syncHintergrund();
     syncHintergrundRegler();
@@ -1860,6 +1947,7 @@ const BANNER_CONNECTION = 'verbindung';
 const BANNER_AUDIO = 'ton';
 const BANNER_NOTICE = 'hinweis';
 const BANNER_HINTERGRUND = 'hintergrund';
+const BANNER_CAMERA = 'kamera';
 
 function showBanner(text, action = null, kind = '') {
     bannerEl.replaceChildren();

@@ -6,7 +6,7 @@ Zeitraum, und höchstens 20 Personen nehmen teil (bis 0.12.2 waren es 5).
 
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 424 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+mit 426 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
 der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, rund 340
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
@@ -150,7 +150,7 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 424 Tests von Backend und Browser-Logik, wenige Sekunden
+npm test            # 426 Tests von Backend und Browser-Logik, wenige Sekunden
 npm run test:e2e    # die Bedienung im echten Browser durchgespielt (rund 340 Prüfungen), rund 9 Minuten
 npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
@@ -179,7 +179,7 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 |---|---|
 | Einstiegsseite | Zahl eintippen und einfügen, jede Ablehnung mit ihrer Erklärung, die Adressen, den Punkt mit dem Zustand des Meetings (grün, rot mit Anfangszeit, grau), den Wechsel auf grün von selbst, die Begrenzung bei zu vielen verschiedenen Zahlen, das Laden über eine gedrosselte Leitung (gesperrte Schaltfläche, kein Neuladen durch Enter, das Getippte bleibt) |
 | Meeting-Raum | Ton und Bild in beide Richtungen, Mikrofon und Kamera aus und an, Bildschirm teilen mit Ton (beenden per Schaltfläche und über die Browser-Leiste), Vollbild des geteilten Bilds, Chat, Tastaturkürzel, die Rückfrage vor dem Verlassen, den Hinweis wenn man allein im Raum ist, Wiederkommen, Seite neu laden. Dazu am Bildschirm ausgerechnet, ob weiße Schrift auf den Schaltflächen lesbar ist (mindestens 4,5 : 1) |
-| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? Dazu die Erkennung selbst: Welche Stufe sie rechnet, wie lange sie je Bild braucht, und dass sie beim Versagen das Kamerabild nicht weiterreicht, sondern ein Hinweisband zeigt. Und der Standardfilter auf einem Rechner ohne Grafikkarte: Hinweis beim Beitritt und im Fenster, Wechsel auf einen anderen Filter |
+| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? Dazu die Erkennung selbst: Welche Stufe sie rechnet, wie lange sie je Bild braucht, und dass sie beim Versagen das Kamerabild nicht weiterreicht, sondern ein Hinweisband zeigt. Und der Standardfilter auf einem Rechner ohne Grafikkarte: Hinweis beim Beitritt und im Fenster, Wechsel auf einen anderen Filter. Und dass beim Beitritt, beim Wiedereinschalten der Kamera, auf langsamer Leitung und bei fehlenden Dateien nie das rohe Kamerabild hinausgeht |
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
 | Verwaltung | Anmeldung, die Versionsangabe auf der Anmeldung und im Dashboard, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
@@ -535,6 +535,14 @@ Die Wahl wird im Browser gemerkt und gilt beim nächsten Meeting wieder. Ein eig
 Bild wird auf höchstens 1280 Pixel verkleinert und nur im eigenen Browser gespeichert,
 nicht auf dem Server.
 
+**Die Kamera geht erst an, wenn der Hintergrund läuft** (seit 0.14.1): beim Beitritt und jedes Mal,
+wenn man die Kamera wieder einschaltet. Vorher sahen die anderen so lange den echten Raum. Dauert es
+länger als einen Moment, vor allem beim ersten Mal, steht oben „Dein Hintergrund wird geladen,
+danach geht deine Kamera an". Das Mikrofon geht sofort an, die anderen sehen so lange den
+Anfangsbuchstaben. Wer nicht warten will, drückt „Kamera ohne Hintergrund". Lässt sich der
+Hintergrund gar nicht einrichten, bleibt die Kamera aus, mit demselben Knopf. Einzige Ausnahme: Reicht
+die Grafikkarte für den Filter „Standard" nicht, geht die Kamera ohne Hintergrund an, mit Hinweis.
+
 Jede Wahl gilt sofort. Das Fenster schließt über „Übernehmen und schließen", das Kreuz, einen
 Klick daneben oder Esc. Kopf und Fuß des Fensters bleiben stehen, nur der Inhalt dazwischen
 rollt.
@@ -704,7 +712,8 @@ unter [Feineinstellung](#feineinstellung) festlegen.
 | In der Verwaltung beendet | „Dieses Meeting ist beendet" mit „Zur Startseite" |
 | Seite neu geladen | gleichbedeutend mit Verlassen; mit „Teilnehmen" wieder einsteigen |
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
-| Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
+| „Dein Hintergrund lässt sich nicht einrichten. Deine Kamera bleibt aus" | Beim Beitritt oder beim Einschalten der Kamera konnte der Hintergrund nicht laden, etwa weil die Verbindung abbrach. Noch einmal auf „Kamera" drücken versucht es erneut, „Kamera ohne Hintergrund" schaltet sie ohne ein |
+| Hintergrund lässt sich im laufenden Meeting nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
 | „Dein Hintergrund ist aus, die anderen sehen deinen echten Raum" | Die Grafikkarte reicht für den Filter „Standard" nicht, oder der Browser findet keine. Über „Filter wählen" einen anderen nehmen, etwa „LiteMatte". Auf einem Rechner mit zwei Grafikkarten Chrome in Windows auf „Hohe Leistung" stellen und neu starten (siehe [Hintergrund](#hintergrund)) |
 | Die Erkennung versagt mitten im Meeting (etwa die Grafikkarte fällt aus) | Sie lässt das Kamerabild **nicht** unverändert durch: Die anderen sehen das letzte Bild weiter statt deinem Raum. Sie versucht es nach drei Bildern eine Stufe tiefer, und nach einer halben Sekunde sagt dir ein Hinweisband: „Der Hintergrund funktioniert gerade nicht". Dann unter „Hintergrund" etwas anderes oder „Ohne" wählen. Rechnet sie wieder von selbst, verschwindet der Hinweis |
 | Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Unter „Hintergrund" → „Feineinstellung" steht, welche Stufe rechnet; dort helfen die Regler (siehe [Feineinstellung](#feineinstellung)). Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |

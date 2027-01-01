@@ -123,20 +123,25 @@ export class HintergrundTransformer {
         this.canvas = outputCanvas;
         this.gl = outputCanvas.getContext('webgl2', { antialias: false, premultipliedAlpha: true, alpha: false });
         if (!this.gl) throw new Error('Dieser Browser gibt keinen WebGL2-Zusammenhang her.');
-        // Geht der Zusammenhang zur Grafikkarte verloren, läuft bis auf weiteres das Kamerabild
-        // unverändert durch; nach der Wiederherstellung beginnt die Nachbearbeitung von vorn
+        // Geht der Zusammenhang zur Grafikkarte verloren, sehen die anderen das letzte Bild weiter;
+        // nach der Wiederherstellung beginnt die Nachbearbeitung von vorn. Die Meldung zu einer
+        // Zeichenfläche, die seit einem Neustart nicht mehr gilt, zählt nicht
         outputCanvas.addEventListener?.('webglcontextlost', (ereignis) => {
+            if (this.canvas !== outputCanvas) return;
             ereignis.preventDefault();
             this.verfeinerung = undefined;
         });
         outputCanvas.addEventListener?.('webglcontextrestored', () => {
+            if (this.canvas !== outputCanvas) return;
             this.verfeinerung = createRefinement(this.gl);
             this.bildGroesse = null;
         });
         this.verfeinerung = createRefinement(this.gl);
         this.info.gleitkomma = this.verfeinerung.gleitkomma;
+        this.bildGroesse = null;
         await this.vorladen;
-        await this.motorLaden();
+        // Nach einem Neustart der Kamera ist das Modell noch da (siehe destroy)
+        if (!this.motor) await this.motorLaden();
     }
 
     // Wählt die Stufe und lädt ihren Motor
@@ -252,11 +257,14 @@ export class HintergrundTransformer {
             const breite = frame.displayWidth;
             const hoehe = frame.displayHeight;
             if (!(breite > 0 && hoehe > 0)) return;
-            if (this.zerstoert || this.modus === AUS || !this.motor || !this.verfeinerung) {
+            if (this.zerstoert) return;
+            if (this.modus === AUS) {
                 controller.enqueue(frame);
                 weitergereicht = true;
                 return;
             }
+            // Etwa weil die Grafikkarte gerade ausgefallen ist. Nie das rohe Bild: Es zeigt den Raum
+            if (!this.motor || !this.verfeinerung) throw new Error('Meet: Die Hintergrund-Erkennung ist gerade nicht bereit.');
             // Nur für den Browser-Test: so lässt sich ein Versagen des Motors nachstellen
             if (globalThis.__meetHintergrundStoerung) throw new Error('Meet: Versagen nachgestellt (Test)');
             // Die Zeichenfläche hat schon die Größe des Bilds (der Rahmen richtet sie ein); die
@@ -388,17 +396,21 @@ export class HintergrundTransformer {
         await this.init(initOptions);
     }
 
-    async destroy() {
+    // willProcessorRestart: Nur die Kamera beginnt neu (wieder eingeschaltet, oder eine andere). Modell
+    // und Hintergrundbild bleiben dann geladen, damit gleich das erste Bild fertig hinausgeht
+    async destroy({ willProcessorRestart = false } = {}) {
         this.zerstoert = true;
-        const motor = this.motor;
-        this.motor = undefined;
-        await motor?.schliessen().catch(() => {});
+        if (!willProcessorRestart) {
+            const motor = this.motor;
+            this.motor = undefined;
+            await motor?.schliessen().catch(() => {});
+            this.bild?.close();
+            this.bild = null;
+            this.karte = undefined;
+        }
         this.verfeinerung?.aufraeumen();
         this.verfeinerung = undefined;
-        this.bild?.close();
-        this.bild = null;
         this.hintergrundBlatt = null;
-        this.karte = undefined;
         this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
         this.gl = undefined;
         this.canvas = undefined;
