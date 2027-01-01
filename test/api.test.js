@@ -31,6 +31,13 @@ async function signedIn(options) {
     return running;
 }
 
+// Ohne die Sperre nach falschen Zahlen, für die Prüfung der übrigen Grenzen
+function storeWithoutLock() {
+    const store = newStore();
+    store.setSetting('codeLock', { enabled: false });
+    return store;
+}
+
 describe('Sicherheitskopfzeilen', () => {
     it('setzt die Schutzmechanismen für alle Antworten', async () => {
         const { call } = await start();
@@ -324,7 +331,7 @@ describe('Zustand des Meetings (/api/meetings/:code)', () => {
     // Darum darf sie kein schnellerer Weg sein, Zahlen zu raten: Die Einstiegsseite fragt
     // ihre eine Zahl immer wieder, ein Rater fragt viele verschiedene
     it('lässt von einer Adresse in einer Minute nur sechs verschiedene Zahlen durch, dieselbe beliebig oft', async () => {
-        const running = await start();
+        const running = await start({ store: storeWithoutLock() });
         running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
         // Wirre Pfade zählen nicht als Zahlen: Sie könnten nie etwas verraten
         for (const path of ['abc', '12345', '%20', '1234567']) assert.equal((await state(running, path)).status, 404, path);
@@ -346,7 +353,7 @@ describe('Zustand des Meetings (/api/meetings/:code)', () => {
 
     it('verrät bei zu vielen verschiedenen Zahlen nichts: ob es das Meeting gibt oder nicht, die Antwort ist dieselbe', async () => {
         const { log, lines } = captureLog();
-        const running = await start({ log });
+        const running = await start({ log, store: storeWithoutLock() });
         running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
         running.store.add(meetingData('777777', minutesFromNow(-10), minutesFromNow(30)));
         for (const code of ['111111', '222222', '333333', '444444', '555555', '666666']) await state(running, code);
@@ -1273,5 +1280,107 @@ describe('Sirene beim Beitritt (Homey)', () => {
         const failing = await signedIn({ webhook: fakeWebhook(500) });
         const response = await failing.call('POST', '/api/admin/siren/test', { body: sirene });
         assert.equal(response.status, 502);
+    });
+});
+
+describe('Sperre gegen das Durchprobieren von Meeting-Zahlen', () => {
+    const MINUTE = 60_000;
+    const setup = async (options = {}) => {
+        const running = await signedIn({ config: testConfig({ trustProxy: true }), ...options });
+        running.store.add({ code: '12345678', permanent: true, title: '', startsAt: minutesFromNow(-10) });
+        const from = (ip) => ({ headers: { 'X-Forwarded-For': ip }, keepCookie: false });
+        const join = (code, ip = '203.0.113.5') => running.call('POST', '/api/join', { ...from(ip), body: { code, name: 'Anna' } });
+        const ask = (code, ip = '203.0.113.5') => running.call('GET', `/api/meetings/${code}`, from(ip));
+        // Immer neue falsche Zahlen
+        let next = 20000000;
+        const miss = async (count) => {
+            for (let i = 0; i < count; i += 1) assert.equal((await join(String((next += 1)))).status, 404);
+        };
+        return { running, join, ask, miss };
+    };
+
+    it('sperrt nach je drei falschen Zahlen: 5 Minuten, 60 Minuten, dann jedes Mal 24 Stunden', async () => {
+        const { log, lines } = captureLog();
+        const { running, join, miss } = await setup({ log });
+        for (const [minutes, text] of [[5, '5 Minuten'], [60, '60 Minuten'], [1440, '24 Stunden'], [1440, '24 Stunden']]) {
+            await miss(3);
+            // Auch die richtige Zahl gilt jetzt nicht, und die Antwort verrät sie nicht
+            const right = await join('12345678');
+            const wrong = await join('99999999');
+            assert.equal(right.status, 429);
+            assert.equal(right.text, wrong.text);
+            assert.deepEqual(right.body, { error: `Zu viele falsche Meeting-Zahlen. Bitte ${text} warten.`, retryAfterSec: minutes * 60 });
+            assert.equal(right.headers.get('retry-after'), String(minutes * 60));
+            running.clock.now += minutes * MINUTE - 1000;
+            assert.equal((await join('12345678')).status, 429);
+            running.clock.now += 1000;
+        }
+        assert.equal((await join('12345678')).status, 200);
+        assert.equal(lines.filter((line) => line.text.startsWith('Meeting-Zahlen: Adresse für')).length, 4);
+    });
+
+    it('zählt Beitritt und Zustandsabfrage zusammen, dieselbe falsche Zahl nur einmal, andere Adressen getrennt', async () => {
+        const { join, ask } = await setup();
+        for (let i = 0; i < 5; i += 1) assert.equal((await ask('20000001')).status, 404);
+        for (let i = 0; i < 5; i += 1) assert.equal((await join('20000001')).status, 404);
+        assert.equal((await ask('20000002')).status, 404);
+        assert.equal((await join('20000003')).status, 404);
+        assert.equal((await ask('12345678')).status, 429);
+        assert.equal((await join('12345678')).status, 429);
+        assert.equal((await join('12345678', '198.51.100.1')).status, 200);
+    });
+
+    it('lässt während der Sperre weiter hinein, wer seine Zahl schon kannte, setzt dadurch aber nichts zurück', async () => {
+        const { join, miss } = await setup();
+        await miss(2);
+        assert.equal((await join('12345678')).status, 200);
+        await miss(1);
+        assert.equal((await join('12345678')).status, 200);
+        assert.equal((await join('99999999')).status, 429);
+    });
+
+    it('zählt auch Zahlen, die während der Sperre schon gefragt wurden', async () => {
+        const { running, ask, miss } = await setup();
+        await miss(3);
+        running.clock.now += 5 * MINUTE - 10_000;
+        for (const code of ['30000001', '30000002', '30000003', '30000004']) assert.equal((await ask(code)).status, 429);
+        running.clock.now += 10_000;
+        for (const code of ['30000001', '30000002', '30000003']) assert.equal((await ask(code)).status, 404);
+        assert.equal((await ask('30000004')).body.retryAfterSec, 3600);
+    });
+
+    it('beginnt nach der eingestellten Zeit ohne Fehler wieder mit der ersten Sperre', async () => {
+        const { running, join, miss } = await setup();
+        await miss(3);
+        running.clock.now += 5 * MINUTE + 24 * 60 * MINUTE;
+        await miss(3);
+        assert.equal((await join('12345678')).body.retryAfterSec, 300);
+    });
+
+    it('lässt sich in der Verwaltung einstellen und gilt sofort; Ausschalten hebt Sperren auf', async () => {
+        const { running, join, miss } = await setup();
+        const defaults = { enabled: true, free: 3, firstMinutes: 5, secondMinutes: 60, longHours: 24, memoryHours: 24 };
+        assert.deepEqual((await running.call('GET', '/api/admin/code-lock')).body.codeLock, defaults);
+
+        const wanted = { enabled: true, free: 2, firstMinutes: 10, secondMinutes: 90, longHours: 48, memoryHours: 72 };
+        const saved = await running.call('PUT', '/api/admin/code-lock', { body: { ...wanted, free: '2' } });
+        assert.deepEqual(saved.body.codeLock, wanted);
+        assert.deepEqual(running.store.getSetting('codeLock'), wanted);
+        await miss(2);
+        assert.equal((await join('12345678')).body.retryAfterSec, 600);
+
+        await running.call('PUT', '/api/admin/code-lock', { body: { ...wanted, enabled: false } });
+        assert.equal((await join('12345678')).status, 200);
+        await miss(5);
+
+        // Unsinnige Werte landen in den Grenzen, fehlende bei den Vorgaben
+        const odd = await running.call('PUT', '/api/admin/code-lock', { body: { free: 0, firstMinutes: 'x', longHours: 99999 } });
+        assert.deepEqual(odd.body.codeLock, { ...defaults, free: 1, longHours: 720 });
+    });
+
+    it('zeigt und ändert die Einstellungen nur angemeldet', async () => {
+        const running = await start();
+        assert.equal((await running.call('GET', '/api/admin/code-lock')).status, 401);
+        assert.equal((await running.call('PUT', '/api/admin/code-lock', { body: {} })).status, 401);
     });
 });

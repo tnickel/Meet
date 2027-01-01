@@ -162,6 +162,43 @@
                     </div>
                 </form>
             </section>
+
+            <!-- Sperre je Adresse nach falschen Meeting-Zahlen (admin.js lädt und speichert die
+                 Werte, findMeeting in server/app.js setzt sie durch) -->
+            <section class="card">
+                <h2>Schutz vor Durchprobieren</h2>
+                <p class="lead">Wer falsche Meeting-Zahlen ausprobiert, wird gesperrt, jedes Mal länger.</p>
+                <form id="lock-form">
+                    <label class="check"><input type="checkbox" id="lock-enabled">Sperre einschalten</label>
+                    <div class="field-list">
+                        <label class="field">
+                            <span class="field-label">Sperren nach <span class="muted">(falsche Zahlen)</span></span>
+                            <input class="input" id="lock-free" type="number" min="1" max="20" step="1" required>
+                        </label>
+                        <label class="field">
+                            <span class="field-label">Erste Sperre <span class="muted">(Minuten)</span></span>
+                            <input class="input" id="lock-first" type="number" min="1" max="1440" step="1" required>
+                        </label>
+                        <label class="field">
+                            <span class="field-label">Zweite Sperre <span class="muted">(Minuten)</span></span>
+                            <input class="input" id="lock-second" type="number" min="1" max="1440" step="1" required>
+                        </label>
+                        <label class="field">
+                            <span class="field-label">Jede weitere Sperre <span class="muted">(Stunden)</span></span>
+                            <input class="input" id="lock-long" type="number" min="1" max="720" step="1" required>
+                        </label>
+                        <label class="field">
+                            <span class="field-label">Von vorn zählen nach <span class="muted">(Stunden ohne Fehler)</span></span>
+                            <input class="input" id="lock-memory" type="number" min="1" max="720" step="1" required>
+                        </label>
+                    </div>
+                    <p class="message" id="lock-message" role="alert" hidden></p>
+                    <p class="lead" id="lock-note" role="status" hidden></p>
+                    <div class="result-actions">
+                        <button class="btn btn-primary" type="submit" id="lock-save">Speichern</button>
+                    </div>
+                </form>
+            </section>
         </div>
     </main>
 
