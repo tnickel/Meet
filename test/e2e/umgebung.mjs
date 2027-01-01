@@ -132,6 +132,8 @@ logging:
         issues: [],
     };
     const store = new MeetingStore(path.join(dir, 'meetings.json')).load();
+    // Die Prüfungen geben viele falsche Zahlen ein. Die Sperre danach prüft einstieg.mjs am Ende
+    store.setSetting('codeLock', { enabled: false });
     const livekit = new LiveKitService({ ...appConfig.livekit, maxParticipants: 5, limits });
     const clock = now ?? (() => Date.now());
     const scheduler = new MeetingScheduler({ store, livekit, now: clock, log }).start();

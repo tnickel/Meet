@@ -1,6 +1,7 @@
 // Die Einstiegsseite: was Gäste sehen, bevor sie im Raum sind.
 
 import { sleep } from './helfer.mjs';
+import { ADMIN_PASSWORD } from './umgebung.mjs';
 
 export const title = 'Einstiegsseite';
 
@@ -238,4 +239,39 @@ export async function run({ env, t, check }) {
     const withHint = await buttonInView();
     check('Einstieg im Handy-Querformat: auch mit Hinweis bleibt „Teilnehmen" im Bild', withHint.unten <= withHint.fenster, JSON.stringify(withHint));
     await t.close(flat);
+
+    // ─── Sperre nach drei falschen Zahlen ───
+    // Eingestellt in der Karte der Verwaltung, danach wieder aus: Die übrigen Gruppen
+    // geben weitere falsche Zahlen ein
+    const admin = await t.openAdmin();
+    await admin.page.type('#login-user', 'admin');
+    await admin.page.type('#login-pass', ADMIN_PASSWORD);
+    await admin.page.click('#login-button');
+    await admin.page.waitFor(`document.getElementById('lock-free').value === '3' && !document.getElementById('dashboard').hidden`, { label: 'Karte der Sperre geladen' });
+    await admin.page.evaluate(`document.getElementById('lock-enabled').checked = true`);
+    await admin.page.evaluate(`document.getElementById('lock-save').scrollIntoView({ block: 'end', behavior: 'instant' })`);
+    await admin.page.type('#lock-first', '7');
+    await admin.page.click('#lock-save');
+    await admin.page.waitFor('!document.getElementById("lock-note").hidden', { label: 'Sperre gespeichert' });
+    const stored = (await env.api('GET', '/api/admin/code-lock')).body.codeLock;
+    check('die Sperre lässt sich in der Verwaltung einstellen', stored.enabled === true && stored.firstMinutes === 7 && stored.secondMinutes === 60, JSON.stringify(stored));
+    await t.close(admin);
+
+    const guesser = await t.open('Rater', { url: `${env.baseUrl}/` });
+    await guesser.page.type('#name-input', 'Rater');
+    const guess = async (code) => {
+        await guesser.page.type('#code-input', code);
+        await guesser.page.click('#join-button');
+        await guesser.page.waitFor(`!document.getElementById('join-message').hidden && !document.getElementById('join-button').disabled`, { label: 'Antwort auf geratene Zahl' });
+        return guesser.page.evaluate(`document.getElementById('join-message').textContent`);
+    };
+    const guesses = [];
+    for (const code of ['90000001', '90000002', '90000003', '90000004']) guesses.push(await guess(code));
+    check(
+        'nach drei falschen Zahlen nennt die Einstiegsseite die Sperre mit der eingestellten Zeit',
+        guesses.slice(0, 3).every((text) => text === 'Kein Meeting mit dieser Zahl gefunden.') && guesses[3] === 'Zu viele falsche Meeting-Zahlen. Bitte 7 Minuten warten.',
+        JSON.stringify(guesses),
+    );
+    await t.close(guesser);
+    await env.api('PUT', '/api/admin/code-lock', { enabled: false });
 }
