@@ -1220,10 +1220,12 @@ Das Protokoll von LiveKit (`docker compose logs livekit`) hat ein anderes Format
 ist nur nötig, wenn Ton und Bild nicht ankommen. Drei Arten von Zeilen dort sind für
 sich genommen kein Grund zum Handeln:
 
-- `UDP receive buffer is too small for a production set-up` steht bei jedem Start von
-  LiveKit. Der Server hat kleinere UDP-Puffer, als LiveKit für große Besprechungen
-  empfiehlt. Ob die Größe für zwanzig Personen ausreicht, ist nicht gemessen; merken würde
-  man es an Paketverlust in der Verbindungsanzeige.
+- `UDP receive buffer is too small for a production set-up` stand bis zum 01.01.2027 bei
+  jedem Start von LiveKit. Seitdem ist der Puffer so groß, wie LiveKit es für große
+  Besprechungen empfiehlt: In `/etc/sysctl.d/99-meet-livekit.conf` steht
+  `net.core.rmem_max = 5000000` (vorher 212992). Kommt die Zeile wieder, etwa auf einem
+  neuen Server, die Datei anlegen, `sysctl -p /etc/sysctl.d/99-meet-livekit.conf` ausführen
+  und LiveKit neu starten, wenn niemand im Meeting ist.
 - `TLS handshake failed: tls: first record does not look like a TLS handshake` und
   Ähnliches am Relay-Port 5349 kommen von Scan-Programmen aus dem Internet, die offene
   Ports mit falschem Protokoll abfragen.
@@ -1638,8 +1640,7 @@ und Ton in unsichtbaren Chrome-Fenstern.
   Meeting geprüft sind die Container am 13.12.2026, ebenso die nginx-Dateien und der
   Hook. Nicht gemessen: der Speicherbedarf über Stunden, mehr als zwei Personen gleichzeitig, ein
   Neustart des ganzen Servers (ob Container, nginx und der Zeitdienst von selbst wieder
-  laufen) und ob die UDP-Puffer des Servers groß genug sind, die LiveKit bei jedem Start
-  bemängelt.
+  laufen).
 - **Sicherung, täglicher Sicherungsauftrag und Rücksicherung auf dem Server**
   (Abschnitte unter „Im Betrieb").
 - **Der Schutz der Anmeldung im Ernstfall.** Auf dem Server geprüft ist der Ablauf: Drei
