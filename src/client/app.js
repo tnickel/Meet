@@ -17,8 +17,9 @@ import {
     encodeChatHistory,
     encodeChatMessage,
     encodeHistoryRequest,
+    readStoredChat,
 } from './chat.js';
-import { connectErrorMessage, joinErrorMessage, meetingStatusText } from './messages.js';
+import { chatErrorMessage, connectErrorMessage, joinErrorMessage, meetingStatusText } from './messages.js';
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from './rejoin.js';
 import { deviceOptions } from './devices.js';
 import {
@@ -95,10 +96,16 @@ let statusDebounce = null;
 let statusRequests = 0;
 // Die Zahl, zu der die Zeile gerade etwas sagt
 let statusShownFor = null;
+// Die Zahl, deren Vorabchat gerade zu sehen ist
+let preChatCode = null;
+// Die Kennung der letzten gezeigten Nachricht: Nur wenn sich etwas ändert, baut sich die
+// Liste neu auf und springt ans Ende
+let preChatLast = null;
 
 function showMeetingStatus(meeting, code) {
     meetingStatus.hidden = !meeting;
     statusShownFor = meeting ? code : null;
+    showPreChat(meeting?.permanent && meeting.status === 'active' ? code : null);
     if (!meeting) return;
     meetingStatus.dataset.state = meeting.status;
     meetingStatusLabel.textContent = meetingStatusText(meeting);
@@ -134,6 +141,72 @@ setInterval(() => {
     if (!document.hidden && !joinView.hidden) refreshMeetingStatus();
 }, STATUS_INTERVAL_MS);
 
+// ─── Vorabchat ──────────────────────────────────────────────────────────────
+// Ein permanentes Meeting hat einen Chat, der auf dem Server liegt. Er steht schon auf der
+// Einstiegsseite: So lassen sich Nachrichten hinterlassen, ohne dass jemand im Meeting ist.
+// Im Meeting ist es derselbe Chat (syncChatHistory). Neues holt die Seite zusammen mit dem
+// Zustand des Meetings
+
+function showPreChat(code) {
+    $('#pre-chat').hidden = !code;
+    if (code !== preChatCode) {
+        preChatCode = code;
+        preChatLast = null;
+        $('#pre-chat-messages').replaceChildren();
+        $('#pre-chat-empty').hidden = true;
+        showPreChatError(null);
+    }
+    if (code) loadPreChat(code);
+}
+
+async function loadPreChat(code) {
+    const response = await request('GET', `/api/meetings/${code}/chat`);
+    if (response.ok && code === preChatCode) renderPreChat(readStoredChat(response.data));
+}
+
+function renderPreChat(messages) {
+    $('#pre-chat-empty').hidden = messages.length > 0;
+    const last = messages.at(-1)?.id ?? null;
+    if (last === preChatLast) return;
+    preChatLast = last;
+    const list = $('#pre-chat-messages');
+    list.replaceChildren();
+    for (const message of messages) appendChatMessage(message, isOwnMessage(message), list);
+}
+
+function showPreChatError(text) {
+    $('#pre-chat-message').textContent = text || '';
+    $('#pre-chat-message').hidden = !text;
+}
+
+$('#pre-chat-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = $('#pre-chat-input');
+    const button = $('#pre-chat-send');
+    const code = preChatCode;
+    const text = cleanChatText(input.value);
+    if (!code || !text || button.disabled) return;
+    const name = nameInput.value.trim();
+    if (!name) {
+        showPreChatError('Bitte oben zuerst deinen Namen eingeben.');
+        return nameInput.focus();
+    }
+
+    button.disabled = true;
+    showPreChatError(null);
+    const response = await storeChatMessage(code, { id: newChatId(), name, text });
+    button.disabled = false;
+    // Inzwischen steht eine andere Zahl im Feld: Die Antwort gehört nicht mehr hierher
+    if (code !== preChatCode) return;
+    if (!response.ok) return showPreChatError(chatErrorMessage(response));
+    storeName(name);
+    input.value = '';
+    renderPreChat(readStoredChat(response.data));
+});
+
+// Legt eine Nachricht im Chat eines permanenten Meetings ab
+const storeChatMessage = (code, { id, name, text }) => request('POST', `/api/meetings/${code}/chat`, { id, name, text });
+
 joinForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const name = nameInput.value.trim();
@@ -154,7 +227,7 @@ joinForm.addEventListener('submit', async (event) => {
     }
     storeName(name);
     const { meeting: details, token, url } = response.data;
-    await enterRoom({ name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants });
+    await enterRoom({ name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants, permanent: details.permanent });
 });
 
 function showJoinError(message) {
@@ -240,7 +313,7 @@ const isOn = (source) => {
 // false, wenn der Verbindungsaufbau scheitert; dann entscheidet onConnectError,
 // was zu sehen ist.
 async function enterRoom(session, onConnectError = handleConnectError) {
-    meeting = { code: session.code, endsAt: session.endsAt, name: session.name };
+    meeting = { code: session.code, endsAt: session.endsAt, name: session.name, permanent: Boolean(session.permanent) };
     maxParticipants = session.maxParticipants;
     leaving = false;
     room = new Room({ adaptiveStream: true, dynacast: true });
@@ -626,7 +699,7 @@ async function rejoinNow() {
 
 function sessionFrom(response) {
     const { meeting: details, token, url } = response.data;
-    return { name: meeting.name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants };
+    return { name: meeting.name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants, permanent: details.permanent };
 }
 
 function showRoom(visible) {
@@ -1057,7 +1130,13 @@ chatEl.querySelector('#chat-form').addEventListener('submit', async (event) => {
     try {
         const message = { id: newChatId(), name: meeting.name, text };
         await local().publishData(encodeChatMessage(text, message.id), { reliable: true, topic: CHAT_TOPIC });
-        if (chatLog.add(message)) appendChatMessage(message.name, text, true);
+        addChatMessage(message, true);
+        // Der Chat eines permanenten Meetings bleibt auf dem Server
+        if (meeting.permanent) {
+            storeChatMessage(meeting.code, message).then((response) => {
+                if (!response.ok && room) showNotice('Die Nachricht ist angekommen, wurde aber nicht gespeichert.');
+            });
+        }
     } catch {
         // Der Text ist nicht verloren: er steht wieder im Feld
         if (chatInput.value === '') chatInput.value = text;
@@ -1069,10 +1148,10 @@ function receiveChatMessage(payload, participant) {
     const message = decodeChatMessage(payload);
     if (!message) return;
 
-    const sender = participant?.name || 'Gast';
+    // Ohne Teilnehmer kommt die Nachricht vom Server: Jemand schrieb sie im Vorabchat
+    const sender = participant?.name || message.name || 'Gast';
     // Schon mit dem Verlauf gekommen?
-    if (!chatLog.add({ id: message.id, name: sender, text: message.text })) return;
-    appendChatMessage(sender, message.text, false);
+    if (!addChatMessage({ id: message.id, name: sender, text: message.text }, false)) return;
     if (chatEl.hidden) {
         unread.add();
         updateChatBadge();
@@ -1081,16 +1160,27 @@ function receiveChatMessage(payload, participant) {
     }
 }
 
+// Nimmt eine gerade geschriebene Nachricht auf und zeigt sie. Im permanenten Meeting steht
+// die Uhrzeit dabei, denn dort bleiben Nachrichten über Tage stehen. Liefert false, wenn
+// sie schon da ist
+function addChatMessage(message, own) {
+    const entry = meeting?.permanent ? { ...message, at: new Date().toISOString() } : message;
+    if (!chatLog.add(entry)) return false;
+    appendChatMessage(entry, own);
+    return true;
+}
+
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-// Kennzeichen dieses Tabs. Damit beginnt die Kennung jeder eigenen Nachricht: So stehen sie
-// auch nach dem Wiederkommen und nach dem Neuladen der Seite als eigene da
+// Kennzeichen dieses Browsers. Damit beginnt die Kennung jeder eigenen Nachricht: So stehen
+// sie auch nach dem Neuladen und im Chat eines permanenten Meetings noch Tage später als
+// eigene da
 const chatOwner = (() => {
     const fresh = randomId();
     try {
-        const stored = sessionStorage.getItem('meet:chat-kennzeichen');
+        const stored = localStorage.getItem('meet:chat-kennzeichen');
         if (/^[0-9a-f]{16}$/.test(stored ?? '')) return stored;
-        sessionStorage.setItem('meet:chat-kennzeichen', fresh);
+        localStorage.setItem('meet:chat-kennzeichen', fresh);
     } catch {
         // Ohne Speicher gilt es bis zum Neuladen
     }
@@ -1098,6 +1188,7 @@ const chatOwner = (() => {
 })();
 
 const newChatId = () => `${chatOwner}-${randomId()}`;
+const isOwnMessage = ({ id }) => Boolean(id?.startsWith(`${chatOwner}-`));
 
 // Gleicht den Chat nach dem Betreten mit den anderen ab. Wer nach einem Abriss zurückkommt,
 // gibt zuerst weiter, was er selbst noch hat: Vielleicht waren die anderen inzwischen
@@ -1105,6 +1196,9 @@ const newChatId = () => `${chatOwner}-${randomId()}`;
 // die Leitungen noch im Aufbau sind, deshalb wird sie wiederholt
 async function syncChatHistory(current) {
     historyAnswered = false;
+    // Den Chat eines permanenten Meetings hat der Server, auch das vorab Geschriebene
+    if (meeting.permanent && (await loadStoredChat(current))) return;
+    if (room !== current) return;
     if (chatLog.messages.length) await sendChatHistory(current);
     for (let attempt = 0; attempt < HISTORY_ATTEMPTS; attempt += 1) {
         if (room !== current || historyAnswered || current.remoteParticipants.size === 0) return;
@@ -1115,6 +1209,15 @@ async function syncChatHistory(current) {
         }
         await new Promise((resolve) => setTimeout(resolve, HISTORY_RETRY_MS));
     }
+}
+
+// Holt den gespeicherten Chat in den Raum. Liefert false, wenn das nicht ging: Dann hilft
+// der Weg über die anderen im Meeting
+async function loadStoredChat(current) {
+    const response = await request('GET', `/api/meetings/${meeting.code}/chat`);
+    if (!response.ok) return false;
+    if (room === current && chatLog.merge({ after: null, messages: readStoredChat(response.data) }) > 0) renderChat();
+    return true;
 }
 
 // Schickt den Verlauf an eine Person, ohne Angabe an alle
@@ -1145,7 +1248,7 @@ function receiveChatHistory(payload, participant) {
 // Baut die Liste neu auf, wenn Nachrichten in ihrer Mitte dazukamen
 function renderChat() {
     chatMessages.replaceChildren();
-    for (const { id, name, text } of chatLog.messages) appendChatMessage(name, text, Boolean(id?.startsWith(`${chatOwner}-`)));
+    for (const message of chatLog.messages) appendChatMessage(message, isOwnMessage(message));
 }
 
 function clearChat() {
@@ -1183,17 +1286,17 @@ function updateChatBadge() {
     chatBadge.hidden = unread.count === 0;
 }
 
-function appendChatMessage(name, text, own) {
+function appendChatMessage({ name, text, at }, own, list = chatMessages) {
     const item = document.createElement('li');
     item.className = `chat-message${own ? ' own' : ''}`;
     const sender = document.createElement('span');
     sender.className = 'chat-sender';
-    sender.textContent = name;
+    sender.textContent = at ? `${name} · ${formatDateTime(at)}` : name;
     const body = document.createElement('p');
     body.textContent = text;
     item.append(sender, body);
-    chatMessages.append(item);
-    chatMessages.scrollTop = chatMessages.scrollHeight;
+    list.append(item);
+    list.scrollTop = list.scrollHeight;
 }
 
 // ─── Hintergrund ────────────────────────────────────────────────────────────

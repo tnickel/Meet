@@ -12,35 +12,50 @@
 </head>
 <body>
     <main class="screen center" id="join-view">
-        <form class="card" id="join-form" autocomplete="off" novalidate>
-            <p class="eyebrow">Video-Meeting</p>
-            <h1>Am Meeting teilnehmen</h1>
-            <p class="lead">Deinen Namen und die 6- oder 8-stellige Meeting-Zahl eingeben.</p>
-            <!-- Der Zustand des Meetings zur Zahl im Feld (app.js holt ihn vom Server): grün,
-                 es ist offen; rot, es beginnt erst später, mit Uhrzeit; grau, es ist beendet
-                 oder zur Zahl gibt es kein Meeting. Der Satz daneben sagt es in Worten -->
-            <p class="meeting-status" id="meeting-status" role="status" hidden><span class="status-dot" aria-hidden="true"></span><span id="meeting-status-text"></span></p>
+        <div class="join-cards">
+            <form class="card" id="join-form" autocomplete="off" novalidate>
+                <p class="eyebrow">Video-Meeting</p>
+                <h1>Am Meeting teilnehmen</h1>
+                <p class="lead">Deinen Namen und die 6- oder 8-stellige Meeting-Zahl eingeben.</p>
+                <!-- Der Zustand des Meetings zur Zahl im Feld (app.js holt ihn vom Server): grün,
+                     es ist offen; rot, es beginnt erst später, mit Uhrzeit; grau, es ist beendet
+                     oder zur Zahl gibt es kein Meeting. Der Satz daneben sagt es in Worten -->
+                <p class="meeting-status" id="meeting-status" role="status" hidden><span class="status-dot" aria-hidden="true"></span><span id="meeting-status-text"></span></p>
 
-            <label class="field">
-                <span class="field-label">Dein Name</span>
-                <input class="input" id="name-input" name="name" type="text" maxlength="40" autocomplete="nickname" placeholder="z. B. Anna Schmidt">
-            </label>
+                <label class="field">
+                    <span class="field-label">Dein Name</span>
+                    <input class="input" id="name-input" name="name" type="text" maxlength="40" autocomplete="nickname" placeholder="z. B. Anna Schmidt">
+                </label>
 
-            <label class="field">
-                <span class="field-label">Meeting-Zahl</span>
-                <!-- Bewusst ohne maxlength: Der Browser würde Eingefügtes erst auf acht Zeichen kürzen
-                     („4839 2107" würde zu „4839 210"), bevor das Programm Leerzeichen und Buchstaben entfernt -->
-                <input class="input input-code" id="code-input" name="code" type="text" inputmode="numeric" pattern="\d{6}|\d{8}" placeholder="123456">
-            </label>
+                <label class="field">
+                    <span class="field-label">Meeting-Zahl</span>
+                    <!-- Bewusst ohne maxlength: Der Browser würde Eingefügtes erst auf acht Zeichen kürzen
+                         („4839 2107" würde zu „4839 210"), bevor das Programm Leerzeichen und Buchstaben entfernt -->
+                    <input class="input input-code" id="code-input" name="code" type="text" inputmode="numeric" pattern="\d{6}|\d{8}" placeholder="123456">
+                </label>
 
-            <p class="message" id="join-message" role="alert" hidden></p>
-            <!-- Bis das Programm der Seite geladen ist, bleibt „Teilnehmen" gesperrt. Ohne das Programm
-                 schickte ein Klick das Formular auf die alte Art ab: Die Seite lud sich neu, und auf
-                 langsamer Leitung begann der Download jedes Mal von vorn. app.js macht die Schaltfläche
-                 frei und entfernt den Hinweis -->
-            <p class="loading-hint" id="loading-hint" role="status">Das Programm der Seite wird noch geladen. Einen Moment, dann ist „Teilnehmen" frei.</p>
-            <button class="btn btn-primary btn-block" type="submit" id="join-button" disabled>Teilnehmen</button>
-        </form>
+                <p class="message" id="join-message" role="alert" hidden></p>
+                <!-- Bis das Programm der Seite geladen ist, bleibt „Teilnehmen" gesperrt. Ohne das Programm
+                     schickte ein Klick das Formular auf die alte Art ab: Die Seite lud sich neu, und auf
+                     langsamer Leitung begann der Download jedes Mal von vorn. app.js macht die Schaltfläche
+                     frei und entfernt den Hinweis -->
+                <p class="loading-hint" id="loading-hint" role="status">Das Programm der Seite wird noch geladen. Einen Moment, dann ist „Teilnehmen" frei.</p>
+                <button class="btn btn-primary btn-block" type="submit" id="join-button" disabled>Teilnehmen</button>
+            </form>
+            <!-- Der Vorabchat: nur bei permanenten Meetings (app.js). Wer die Zahl kennt, liest und
+                 schreibt hier schon vor dem Beitritt; im Meeting ist es derselbe Chat. In breiten
+                 Fenstern steht er neben der Karte, sonst darunter -->
+            <section class="card pre-chat" id="pre-chat" aria-labelledby="pre-chat-title" hidden>
+                <h2 id="pre-chat-title">Nachrichten</h2>
+                <p class="muted" id="pre-chat-empty">Noch keine Nachrichten. Hier kannst du schon vor dem Meeting etwas hinterlassen.</p>
+                <ol class="chat-messages" id="pre-chat-messages" role="log" aria-labelledby="pre-chat-title" tabindex="0"></ol>
+                <p class="message" id="pre-chat-message" role="alert" hidden></p>
+                <form class="chat-form" id="pre-chat-form">
+                    <input class="input" id="pre-chat-input" maxlength="500" autocomplete="off" placeholder="Nachricht schreiben…" aria-label="Nachricht">
+                    <button class="btn btn-secondary btn-small" type="submit" id="pre-chat-send">Senden</button>
+                </form>
+            </section>
+        </div>
         <a class="quiet-link" href="/admin">Verwaltung</a>
     </main>
 

@@ -1,7 +1,7 @@
 // Ordnung und Aktualisierung der Meeting-Liste in der Verwaltung. Diese Datei weiß
 // nichts von der Anzeige, sie lässt sich im Node testen.
 
-import { formatClock } from './ui.js';
+import { formatClock, formatDateTime } from './ui.js';
 
 // Solange ein Meeting läuft oder bald beginnt, wird die Liste häufiger neu geladen
 export const REFRESH_ACTIVE_MS = 10 * 1000;
@@ -42,6 +42,15 @@ export function visibleMeetings(meetings, { hideEnded = false } = {}) {
 // Seite zur Einstiegsseite der Zahl
 export function meetingPath(code) {
     return typeof code === 'string' && /^(?:\d{6}|\d{8})$/.test(code) ? `/${code}` : '';
+}
+
+// Was im gespeicherten Chat eines permanenten Meetings steht, als Satz für die Liste der
+// Verwaltung (chatInfo vom Server). Ohne Nachrichten bleibt der Text leer
+export function chatInfoText(meeting) {
+    const info = meeting?.chatInfo;
+    if (!info?.count) return '';
+    const when = Number.isFinite(Date.parse(info.at)) ? `, ${formatDateTime(info.at)}` : '';
+    return `Chat: ${info.count} ${info.count === 1 ? 'Nachricht' : 'Nachrichten'}, zuletzt von ${info.name}${when}`;
 }
 
 // Wer vor dem Anfang versucht hat beizutreten, als Satz für die Liste der Verwaltung: die

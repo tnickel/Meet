@@ -21,7 +21,8 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
   Anfang anklopfte: Name, Zahl der Versuche, Uhrzeit
 - Die Meeting-Zahl (6 Stellen) gilt nur im Zeitraum. Davor steht dort, wann es beginnt.
   Danach läuft das Meeting weiter, solange noch jemand drin ist, und endet eine Minute
-  nach dem Letzten. Permanente Meetings (8 Stellen) laufen nie ab. Ein Punkt unter der
+  nach dem Letzten. Permanente Meetings (8 Stellen) laufen nie ab und haben einen Chat,
+  in dem sich schon vor dem Beitritt Nachrichten hinterlassen lassen. Ein Punkt unter der
   Überschrift sagt es auf einen Blick: grün, das Meeting ist geöffnet; rot, es beginnt
   erst später (mit Uhrzeit); grau, es ist beendet oder die Zahl passt zu keinem
   Meeting. Er wechselt von selbst auf grün, sobald das Meeting beginnt

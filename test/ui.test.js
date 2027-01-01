@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { refreshDelay, sortMeetings, visibleMeetings, meetingPath, earlyVisitorsText } from '../src/client/admin-list.js';
+import { refreshDelay, sortMeetings, visibleMeetings, meetingPath, earlyVisitorsText, chatInfoText } from '../src/client/admin-list.js';
 import { REFRESH_ACTIVE_MS, REFRESH_IDLE_MS } from '../src/client/admin-list.js';
 import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName, toLocalInputValue } from '../src/client/ui.js';
 
@@ -142,5 +142,13 @@ describe('Meeting-Liste der Verwaltung', () => {
         );
         // Ohne Uhrzeit an einem Eintrag steht der Name ohne Uhrzeit
         assert.equal(earlyVisitorsText({ early: [{ name: 'Cara' }], earlyTotal: 1 }), 'Vor Beginn versucht: Cara');
+    });
+});
+
+describe('Chat in der Liste der Verwaltung', () => {
+    it('nennt Anzahl und letzten Absender', () => {
+        assert.equal(chatInfoText({}), '');
+        assert.equal(chatInfoText({ chatInfo: { count: 1, name: 'Kira' } }), 'Chat: 1 Nachricht, zuletzt von Kira');
+        assert.match(chatInfoText({ chatInfo: { count: 3, name: 'Kira', at: '2026-12-13T18:55:00Z' } }), /^Chat: 3 Nachrichten, zuletzt von Kira, .+ Uhr$/);
     });
 });

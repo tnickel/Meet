@@ -46,6 +46,21 @@ export function meetingStatusText(meeting) {
     }
 }
 
+// Eine Nachricht im Chat eines permanenten Meetings ließ sich nicht speichern
+export function chatErrorMessage({ status }) {
+    switch (status) {
+        case 404:
+        case 410:
+            return 'Dieses Meeting ist beendet.';
+        case 429:
+            return 'Zu viele Nachrichten. Bitte kurz warten.';
+        case 0:
+            return 'Der Server ist nicht erreichbar. Bitte die Internetverbindung prüfen.';
+        default:
+            return 'Die Nachricht konnte nicht gesendet werden. Bitte erneut versuchen.';
+    }
+}
+
 // Die Verbindung zum Meetingserver selbst ist gescheitert (nach dem Token).
 // LiveKit meldet einen vollen Raum mit einem englischen Fehlertext.
 export function connectErrorMessage(error) {

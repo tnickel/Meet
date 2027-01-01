@@ -161,14 +161,16 @@ logging:
     const login = () => api('POST', '/api/admin/login', { username: 'admin', password: ADMIN_PASSWORD });
 
     // Legt ein Meeting über die Verwaltungsschnittstelle an. minutes: Dauer ab jetzt.
-    const createMeeting = async ({ title = '', minutes = 60, startsIn = 0, startsAt, endsAt } = {}) => {
+    // permanent: ohne Zeitraum, mit 8 Stellen
+    const createMeeting = async ({ title = '', minutes = 60, startsIn = 0, startsAt, endsAt, permanent = false } = {}) => {
         const signedIn = await login();
         if (!signedIn.ok) throw new Error(`Anmeldung an der Test-Umgebung fehlgeschlagen (${signedIn.status}): ${signedIn.text}`);
         const from = startsAt ?? new Date(Date.now() + startsIn * 60_000).toISOString();
         const response = await api('POST', '/api/admin/meetings', {
             title,
-            startsAt: from,
-            endsAt: endsAt ?? new Date(Date.parse(from) + minutes * 60_000).toISOString(),
+            ...(permanent
+                ? { permanent }
+                : { startsAt: from, endsAt: endsAt ?? new Date(Date.parse(from) + minutes * 60_000).toISOString() }),
         });
         if (response.status !== 201) throw new Error(`Meeting konnte nicht angelegt werden: ${response.status} ${response.text}`);
         return response.body.meeting;

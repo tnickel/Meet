@@ -418,4 +418,56 @@ export async function run({ env, t, check }) {
     await sleep(2500);
     check('waren alle draußen, ist der Chat leer', (await chatOn(later.page)) === '', await chatOn(later.page));
     await t.close(later);
+
+    // ─── Vorabchat permanenter Meetings ───
+    // Auf der Einstiegsseite hinterlassen, auf der Einstiegsseite gelesen, im Meeting dabei
+    await t.closeAll();
+    const open = await env.createMeeting({ permanent: true });
+    const url = `${env.baseUrl}/${open.code}`;
+    const preChat = (page) => page.evaluate(`[...document.querySelectorAll('#pre-chat-messages .chat-message')].map((el) => (el.classList.contains('own') ? 'eigene ' : '') + el.querySelector('.chat-sender').textContent.split(' · ')[0] + ': ' + el.querySelector('p').textContent).join(' | ')`);
+    const leaveNote = async (page, text) => {
+        await page.type('#pre-chat-input', text);
+        await page.click('#pre-chat-send');
+        await page.waitFor(`document.getElementById('pre-chat-input').value === '' && !document.getElementById('pre-chat-send').disabled`, { label: `Vorabchat: „${text}" gesendet` });
+    };
+
+    const dora = (await t.open('Dora', { url, width: 1280, height: 800 })).page;
+    await dora.waitFor(`!document.getElementById('pre-chat').hidden`, { label: 'der Vorabchat erscheint' });
+    await dora.type('#pre-chat-input', 'ohne Namen');
+    await dora.click('#pre-chat-send');
+    await dora.waitFor(`!document.getElementById('pre-chat-message').hidden`, { label: 'Hinweis auf den fehlenden Namen' });
+    check('Vorabchat: ohne Namen kommt ein Hinweis', /Namen/.test(await dora.evaluate(`document.getElementById('pre-chat-message').textContent`)));
+    await dora.type('#name-input', 'Dora');
+    await leaveNote(dora, 'Wann hast du Zeit?');
+    check('Vorabchat: die Nachricht steht als eigene da, ohne dass ein Meeting läuft', (await preChat(dora)) === 'eigene Dora: Wann hast du Zeit?', await preChat(dora));
+    const place = await dora.evaluate(`(() => { const a = document.getElementById('join-form').getBoundingClientRect(); const b = document.getElementById('pre-chat').getBoundingClientRect(); return { daneben: b.left >= a.right, gleichHoch: Math.abs(a.height - b.height) < 2 && Math.abs(a.top - b.top) < 2 }; })()`);
+    check('Vorabchat: am Computer steht er neben der Karte, gleich hoch', place.daneben && place.gleichHoch, JSON.stringify(place));
+
+    const emil = (await t.open('Emil', { url, phone: true })).page;
+    await emil.waitFor(`document.querySelectorAll('#pre-chat-messages .chat-message').length === 1`, { label: 'Emil liest die Nachricht vorab' });
+    check('Vorabchat: wer den Link öffnet, liest die Nachricht', (await preChat(emil)) === 'Dora: Wann hast du Zeit?', await preChat(emil));
+    check('Vorabchat: am Handy steht er unter der Karte und passt in die Breite', await emil.evaluate(`document.getElementById('pre-chat').getBoundingClientRect().top >= document.getElementById('join-form').getBoundingClientRect().bottom && document.documentElement.scrollWidth <= innerWidth`));
+
+    const inChat = (page, count) => page.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length === ${count}`, { label: `${page.name}: ${count} Nachrichten im Meeting` });
+    const texts = (page) => page.evaluate(`[...document.querySelectorAll('#chat-messages .chat-message')].map((el) => (el.classList.contains('own') ? 'eigene ' : '') + el.querySelector('p').textContent).join(' | ')`);
+    await dora.click('#join-button');
+    await inRoom(dora);
+    await inChat(dora, 1);
+    check('Vorabchat: im Meeting ist die Nachricht im Chat', (await texts(dora)) === 'eigene Wann hast du Zeit?', await texts(dora));
+
+    // Emil schreibt draußen, Dora sieht es drinnen sofort
+    await emil.type('#name-input', 'Emil');
+    await leaveNote(emil, 'Jetzt gleich!');
+    await inChat(dora, 2);
+    check('Vorabchat: von draußen Geschriebenes kommt sofort im Meeting an und zählt als neu', (await texts(dora)) === 'eigene Wann hast du Zeit? | Jetzt gleich!' && (await dora.evaluate(`document.getElementById('chat-badge').textContent`)) === '1', await texts(dora));
+
+    await dora.click('#toggle-chat');
+    await dora.type('#chat-input', 'Komm rein');
+    await dora.evaluate(`document.getElementById('chat-form').requestSubmit()`);
+    await inChat(dora, 3);
+    await sleep(500);
+    check('im permanenten Meeting steht die eigene Nachricht nur einmal da', (await texts(dora)).split('Komm rein').length === 2, await texts(dora));
+    await t.leave(dora);
+    await dora.waitFor(`document.querySelectorAll('#pre-chat-messages .chat-message').length === 3`, { label: 'nach dem Verlassen ist der Chat wieder auf der Einstiegsseite' });
+    check('permanentes Meeting: der Chat bleibt, auch wenn alle gegangen sind', (await preChat(dora)) === 'eigene Dora: Wann hast du Zeit? | Emil: Jetzt gleich! | eigene Dora: Komm rein', await preChat(dora));
 }

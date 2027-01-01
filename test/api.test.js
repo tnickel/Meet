@@ -1283,6 +1283,105 @@ describe('Sirene beim Beitritt (Homey)', () => {
     });
 });
 
+describe('Chat permanenter Meetings (/api/meetings/:code/chat)', () => {
+    const setup = async (options) => {
+        const running = await start(options);
+        running.store.add({ code: '12345678', permanent: true, title: '', startsAt: minutesFromNow(-10) });
+        running.store.add(meetingData('123456', minutesFromNow(-10), minutesFromNow(30)));
+        const url = (code) => `/api/meetings/${code}/chat`;
+        return {
+            ...running,
+            read: (code = '12345678', extra) => running.call('GET', url(code), { keepCookie: false, ...extra }),
+            write: (body, code = '12345678') => running.call('POST', url(code), { body, keepCookie: false }),
+        };
+    };
+
+    it('nimmt Nachrichten an, ohne dass jemand im Meeting ist, und gibt sie in den Raum weiter', async () => {
+        const { log, lines } = captureLog();
+        const { read, write, livekit } = await setup({ log });
+        assert.deepEqual((await read()).body, { messages: [] });
+
+        const sent = await write({ id: 'abc-1', name: ' Thomas ', text: ' Wann hast du\nZeit? ' });
+        const expected = { id: 'abc-1', name: 'Thomas', text: 'Wann hast du Zeit?', at: new Date(BASE_TIME).toISOString() };
+        assert.equal(sent.status, 201);
+        assert.deepEqual(sent.body, { messages: [expected] });
+        assert.deepEqual((await read()).body, { messages: [expected] });
+        assert.deepEqual(livekit.chats, [{ code: '12345678', ...expected }]);
+
+        // Dieselbe Kennung noch einmal: nichts Neues
+        assert.equal((await write({ id: 'abc-1', name: 'Thomas', text: 'nochmal' })).body.messages.length, 1);
+        assert.equal(livekit.chats.length, 1);
+        // Name und Text stehen nicht im Protokoll
+        assert.equal(lines.some((line) => /Thomas|Zeit\?/.test(line.text)), false);
+    });
+
+    it('speichert auch, wenn LiveKit nicht erreichbar ist', async () => {
+        const { write, livekit } = await setup();
+        livekit.failNext = true;
+        const sent = await write({ name: 'Kira', text: 'Morgen passt' });
+        assert.equal(sent.status, 201);
+        assert.match(sent.body.messages[0].id, /^[\w-]{1,80}$/);
+    });
+
+    it('lehnt leere Angaben, unbekannte Zahlen, Meetings mit Zeitraum und beendete ab', async () => {
+        const { read, write, store } = await setup();
+        for (const body of [{}, { name: 'Kira' }, { text: 'Hallo' }, { name: ' ', text: 'x' }, { name: 'Kira', text: ' \n ' }]) {
+            assert.equal((await write(body)).status, 400);
+        }
+        const join = { name: 'Kira', text: 'Hallo' };
+        for (const code of ['99999999', 'abc']) {
+            assert.equal((await read(code)).status, 404);
+            assert.equal((await write(join, code)).status, 404);
+        }
+        assert.equal((await read('123456')).status, 409);
+        assert.equal((await write(join, '123456')).status, 409);
+        store.update('12345678', { endedAt: minutesFromNow(0) });
+        assert.equal((await read()).status, 410);
+        assert.equal((await write(join)).status, 410);
+    });
+
+    it('ist kein Weg, Zahlen zu raten: Falsche zählen für die Sperre der Adresse', async () => {
+        const { read, write, call } = await setup();
+        const hello = { name: 'Kira', text: 'Hallo' };
+        assert.equal((await read('20000001')).status, 404);
+        assert.equal((await write(hello, '20000002')).status, 404);
+        assert.equal((await read('20000003')).status, 404);
+        for (const answer of [await read(), await write(hello), await call('GET', '/api/meetings/12345678', { keepCookie: false })]) {
+            assert.equal(answer.status, 429);
+            assert.equal(answer.body.retryAfterSec, 300);
+        }
+    });
+
+    it('bremst eine Flut von Nachrichten', async () => {
+        const { write, clock } = await setup();
+        for (let i = 0; i < 30; i += 1) assert.equal((await write({ name: 'Kira', text: String(i) })).status, 201);
+        assert.equal((await write({ name: 'Kira', text: 'zu viel' })).status, 429);
+        clock.now += 61_000;
+        assert.equal((await write({ name: 'Kira', text: 'geht wieder' })).status, 201);
+    });
+
+    it('zeigt der Verwaltung nur Zahl und Absender, und löscht den Chat beim Beenden', async () => {
+        const { write, login, call, store } = await setup();
+        await write({ name: 'Kira', text: 'Geheimes' });
+        await login();
+        const list = await call('GET', '/api/admin/meetings');
+        const entry = list.body.meetings.find(({ code }) => code === '12345678');
+        assert.deepEqual(entry.chatInfo, { count: 1, name: 'Kira', at: new Date(BASE_TIME).toISOString() });
+        assert.equal(list.text.includes('Geheimes'), false);
+
+        await call('POST', '/api/admin/meetings/12345678/end');
+        assert.deepEqual(store.chat('12345678'), []);
+    });
+
+    it('sagt der Einstiegsseite und beim Beitritt, dass das Meeting permanent ist', async () => {
+        const { call } = await setup();
+        const state = async (code) => (await call('GET', `/api/meetings/${code}`, { keepCookie: false })).body.meeting.permanent;
+        const join = async (code) => (await call('POST', '/api/join', { body: { code, name: 'Kira' }, keepCookie: false })).body.meeting.permanent;
+        assert.deepEqual([await state('12345678'), await join('12345678')], [true, true]);
+        assert.deepEqual([await state('123456'), await join('123456')], [undefined, undefined]);
+    });
+});
+
 describe('Sperre gegen das Durchprobieren von Meeting-Zahlen', () => {
     const MINUTE = 60_000;
     const setup = async (options = {}) => {

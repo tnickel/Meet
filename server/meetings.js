@@ -44,6 +44,14 @@ export function normalizeTitle(raw, maxLength = limits.titleMaxLength) {
     return [...stripControlChars(raw).replace(/\s+/g, ' ').trim()].slice(0, maxLength).join('').trim();
 }
 
+// Säubert den Text einer Chatnachricht. Anders als bei Namen bleiben die unsichtbaren
+// Verbinder stehen, aus denen manche Emojis bestehen
+export function normalizeChatText(raw, maxLength = limits.chatTextMaxLength) {
+    if (typeof raw !== 'string') return '';
+    const text = raw.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+    return [...text].slice(0, maxLength).join('').trim();
+}
+
 // Prüft den Zeitraum eines neuen Meetings. Liefert die gefundenen Fehlermeldungen.
 // Zeitangabe mit Zeitzone (Z oder +01:00). Ohne Zone wäre sie von der Ortszeit des
 // Servers abhängig, und der läuft auf dem Server in einer anderen als im Browser.
@@ -119,9 +127,14 @@ export function recordEarlyVisit(meeting, { name, at } = {}) {
     return { ...meeting, early: visits, earlyTotal: (Number(meeting.earlyTotal) || 0) + 1 };
 }
 
+// Vom gespeicherten Chat bekommt die Verwaltung nur, wie viele Nachrichten es sind und von
+// wem und wann die letzte kam. Lesen lässt er sich auf der Seite des Meetings
 export function adminMeeting(meeting, baseUrl, now = Date.now()) {
+    const { chat, ...rest } = meeting;
+    const last = Array.isArray(chat) ? chat.at(-1) : undefined;
     return {
-        ...meeting,
+        ...rest,
+        ...(last ? { chatInfo: { count: chat.length, name: last.name, at: last.at } } : {}),
         status: statusOf(meeting, now),
         url: `${baseUrl}/${meeting.code}`,
     };

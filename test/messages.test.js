@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { connectErrorMessage, joinErrorMessage, meetingStatusText } from '../src/client/messages.js';
+import { chatErrorMessage, connectErrorMessage, joinErrorMessage, meetingStatusText } from '../src/client/messages.js';
 import { AUTO_REJOIN_DELAY_MS, planAfterDisconnect } from '../src/client/rejoin.js';
 
 // Feste Zeitzone, damit die Zeit im Satz unabhängig vom Rechner ist
@@ -71,5 +71,14 @@ describe('planAfterDisconnect', () => {
 
     it('gibt ein von der Verwaltung aufgelöstes Meeting als beendet aus', () => {
         assert.equal(planAfterDisconnect({ reason: ROOM_DELETED, roomDeleted: ROOM_DELETED, attempts: 0 }), 'ended');
+    });
+});
+
+describe('Meldungen des Vorabchats', () => {
+    it('erklärt, warum eine Nachricht nicht ankam', () => {
+        assert.match(chatErrorMessage({ status: 410 }), /beendet/);
+        assert.match(chatErrorMessage({ status: 429 }), /warten/);
+        assert.match(chatErrorMessage({ status: 0 }), /nicht erreichbar/);
+        assert.match(chatErrorMessage({ status: 500 }), /nicht gesendet/);
     });
 });
