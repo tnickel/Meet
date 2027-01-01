@@ -10,6 +10,7 @@ import {
     createUnread,
     decodeChatHistory,
     decodeChatMessage,
+    decodeChatRemoval,
     encodeChatHistory,
     encodeChatMessage,
     encodeHistoryRequest,
@@ -156,6 +157,23 @@ describe('Gespeicherter Chat permanenter Meetings', () => {
         const messages = [{ id: 'a-1', name: 'Kira', text: 'Hallo', at }, { id: 'a-2', name: '', text: 'ohne Namen', at: 'x' }, { id: '!', text: 'x' }, { id: 'a-3', text: ' ' }, null];
         assert.deepEqual(readStoredChat({ messages }), [{ id: 'a-1', name: 'Kira', text: 'Hallo', at }, { id: 'a-2', name: 'Gast', text: 'ohne Namen' }]);
         for (const broken of [null, {}, { messages: 'x' }]) assert.deepEqual(readStoredChat(broken), []);
+    });
+
+    it('liest, dass eine Nachricht entfernt wurde, und holt sie nicht zurück', () => {
+        const packet = (value) => new TextEncoder().encode(JSON.stringify(value));
+        assert.equal(decodeChatRemoval(packet({ t: CHAT_TOPIC, remove: 'a-1' })), 'a-1');
+        assert.equal(decodeChatMessage(packet({ t: CHAT_TOPIC, remove: 'a-1' })), null);
+        for (const other of [{ t: CHAT_TOPIC, id: 'a-1', text: 'x' }, { t: 'x', remove: 'a-1' }, null]) assert.equal(decodeChatRemoval(packet(other)), null);
+
+        const log = createChatLog();
+        const message = { id: 'a-1', name: 'Kira', text: 'Hallo' };
+        log.add(message);
+        assert.equal(log.remove('a-1'), true);
+        assert.equal(log.remove('a-1'), false);
+        assert.equal(log.add(message), false);
+        assert.equal(log.merge({ after: null, messages: [message] }), 0);
+        log.clear();
+        assert.equal(log.add(message), true);
     });
 
     it('übernimmt den Namen einer Nachricht, die der Server weitergibt', () => {

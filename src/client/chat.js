@@ -3,10 +3,9 @@
 
 export const CHAT_TOPIC = 'chat';
 export const CHAT_MAX_LENGTH = 500;
-// Der Verlauf: Kein Server hebt ihn auf, er lebt bei denen, die im Meeting sind. Wer dazu-
-// oder zurückkommt, fragt danach, und die anderen schicken, was sie haben. So ist er erst
-// weg, wenn alle gegangen sind. Ausnahme: Den Chat permanenter Meetings speichert der Server
-// (/api/meetings/<Zahl>/chat), er ist schon vor dem Beitritt da (Vorabchat)
+// Der Verlauf: Der Server hebt ihn auf, solange das Meeting besteht
+// (/api/meetings/<Zahl>/chat). Ist er dort nicht zu bekommen, hilft der Weg über die
+// anderen: Wer dazukommt, fragt danach, und sie schicken, was sie haben
 export const CHAT_HISTORY_TOPIC = 'chat-verlauf';
 // So viele Nachrichten gehen höchstens an jemanden, der dazukommt (die neuesten)
 export const CHAT_HISTORY_MAX = 500;
@@ -50,7 +49,19 @@ export function decodeChatMessage(payload) {
     return { id: cleanId(message.id), text, ...(name ? { name } : {}) };
 }
 
-// Die Antwort des Servers zum gespeicherten Chat als Nachrichten: { id, name, text, at }.
+// Liest die Meldung des Servers, dass der Verfasser eine Nachricht entfernt hat. Liefert ihre
+// Kennung, sonst null
+export function decodeChatRemoval(payload) {
+    try {
+        const message = JSON.parse(new TextDecoder().decode(payload));
+        return message?.t === CHAT_TOPIC ? cleanId(message.remove) : null;
+    } catch {
+        return null;
+    }
+}
+
+// Die Antwort des Servers zum gespeicherten Chat als Nachrichten: { id, name, text, at }, dazu
+// removable, wenn der Verfasser sie entfernen kann.
 // Unbrauchbare Einträge fallen heraus
 export function readStoredChat(data) {
     if (!Array.isArray(data?.messages)) return [];
@@ -59,7 +70,7 @@ export function readStoredChat(data) {
         const text = cleanChatText(entry?.text);
         if (!id || !text) return [];
         const at = Number.isFinite(Date.parse(entry.at)) ? entry.at : undefined;
-        return [{ id, name: cleanName(entry.name) || 'Gast', text, ...(at ? { at } : {}) }];
+        return [{ id, name: cleanName(entry.name) || 'Gast', text, ...(at ? { at } : {}), ...(entry.removable === true ? { removable: true } : {}) }];
     });
 }
 
@@ -118,6 +129,8 @@ export function decodeChatHistory(payload) {
 // gespeicherten dazu die Uhrzeit (at)
 export function createChatLog() {
     let messages = [];
+    // Entfernte kommen nicht zurück, auch wenn ein Nachzügler sie noch einmal schickt
+    const removed = new Set();
     const indexOf = (id) => (id ? messages.findIndex((message) => message.id === id) : -1);
     return {
         get messages() {
@@ -125,7 +138,7 @@ export function createChatLog() {
         },
         // Hängt eine neue Nachricht an. Liefert false, wenn sie schon da ist
         add(message) {
-            if (indexOf(message.id) >= 0) return false;
+            if (indexOf(message.id) >= 0 || removed.has(message.id)) return false;
             messages.push(message);
             return true;
         },
@@ -136,6 +149,7 @@ export function createChatLog() {
             let position = indexOf(after) + 1;
             let added = 0;
             for (const message of incoming) {
+                if (removed.has(message.id)) continue;
                 const known = indexOf(message.id);
                 if (known >= 0) {
                     position = known + 1;
@@ -147,8 +161,17 @@ export function createChatLog() {
             }
             return added;
         },
+        // Nimmt eine Nachricht heraus. Liefert false, wenn sie nicht da war
+        remove(id) {
+            removed.add(id);
+            const index = indexOf(id);
+            if (index < 0) return false;
+            messages.splice(index, 1);
+            return true;
+        },
         clear() {
             messages = [];
+            removed.clear();
         },
     };
 }

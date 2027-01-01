@@ -1,6 +1,6 @@
 import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 import { request } from './api.js';
-import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
+import { $, formatChatTime, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
 import { createConnectionMonitor, readMediaStats } from './connection.js';
 import { fitStrip, fitTiles } from './tiles.js';
 import { createCopier } from './copy.js';
@@ -14,6 +14,7 @@ import {
     createUnread,
     decodeChatHistory,
     decodeChatMessage,
+    decodeChatRemoval,
     encodeChatHistory,
     encodeChatMessage,
     encodeHistoryRequest,
@@ -98,9 +99,9 @@ let statusRequests = 0;
 let statusShownFor = null;
 // Die Zahl, deren Vorabchat gerade zu sehen ist
 let preChatCode = null;
-// Die Kennung der letzten gezeigten Nachricht: Nur wenn sich etwas ändert, baut sich die
-// Liste neu auf und springt ans Ende
-let preChatLast = null;
+// Die Kennungen der gezeigten Nachrichten: Nur wenn sich etwas ändert, baut sich die Liste
+// neu auf und springt ans Ende
+let preChatShown = null;
 
 function showMeetingStatus(meeting, code) {
     meetingStatus.hidden = !meeting;
@@ -151,7 +152,7 @@ function showPreChat(code) {
     $('#pre-chat').hidden = !code;
     if (code !== preChatCode) {
         preChatCode = code;
-        preChatLast = null;
+        preChatShown = null;
         $('#pre-chat-messages').replaceChildren();
         $('#pre-chat-empty').hidden = true;
         showPreChatError(null);
@@ -166,9 +167,9 @@ async function loadPreChat(code) {
 
 function renderPreChat(messages) {
     $('#pre-chat-empty').hidden = messages.length > 0;
-    const last = messages.at(-1)?.id ?? null;
-    if (last === preChatLast) return;
-    preChatLast = last;
+    const shown = messages.map(({ id }) => id).join();
+    if (shown === preChatShown) return;
+    preChatShown = shown;
     const list = $('#pre-chat-messages');
     list.replaceChildren();
     for (const message of messages) appendChatMessage(message, isOwnMessage(message), list);
@@ -204,8 +205,33 @@ $('#pre-chat-form').addEventListener('submit', async (event) => {
     renderPreChat(readStoredChat(response.data));
 });
 
-// Legt eine Nachricht im Chat eines permanenten Meetings ab
-const storeChatMessage = (code, { id, name, text }) => request('POST', `/api/meetings/${code}/chat`, { id, name, text });
+// Nachrichten, deren Ablegen auf dem Server noch läuft: Kennung → Anfrage
+const storing = new Map();
+
+// Legt eine Nachricht im Chat auf dem Server ab
+function storeChatMessage(code, { id, name, text }) {
+    const running = request('POST', `/api/meetings/${code}/chat`, { id, name, text, key: chatKey }).finally(() => storing.delete(id));
+    storing.set(id, running);
+    return running;
+}
+
+// Entfernt eine eigene Nachricht, bei allen: das x im Chat und im Vorabchat
+async function removeOwnMessage(id) {
+    const inRoom = Boolean(room);
+    const code = inRoom ? meeting.code : preChatCode;
+    // Gerade erst geschrieben: Der Server muss sie erst haben
+    await storing.get(id);
+    const response = await request('DELETE', `/api/meetings/${code}/chat/${encodeURIComponent(id)}`, { key: chatKey });
+    if (inRoom) {
+        if (!room || meeting.code !== code) return;
+        if (response.ok) dropChatMessage(id);
+        else showNotice('Die Nachricht konnte nicht entfernt werden.');
+    } else if (code === preChatCode) {
+        showPreChatError(response.ok ? null : 'Die Nachricht konnte nicht entfernt werden.');
+        if (response.ok) renderPreChat(readStoredChat(response.data));
+        else loadPreChat(code);
+    }
+}
 
 joinForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -227,7 +253,7 @@ joinForm.addEventListener('submit', async (event) => {
     }
     storeName(name);
     const { meeting: details, token, url } = response.data;
-    await enterRoom({ name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants, permanent: details.permanent });
+    await enterRoom({ name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants });
 });
 
 function showJoinError(message) {
@@ -313,7 +339,7 @@ const isOn = (source) => {
 // false, wenn der Verbindungsaufbau scheitert; dann entscheidet onConnectError,
 // was zu sehen ist.
 async function enterRoom(session, onConnectError = handleConnectError) {
-    meeting = { code: session.code, endsAt: session.endsAt, name: session.name, permanent: Boolean(session.permanent) };
+    meeting = { code: session.code, endsAt: session.endsAt, name: session.name };
     maxParticipants = session.maxParticipants;
     leaving = false;
     room = new Room({ adaptiveStream: true, dynacast: true });
@@ -699,7 +725,7 @@ async function rejoinNow() {
 
 function sessionFrom(response) {
     const { meeting: details, token, url } = response.data;
-    return { name: meeting.name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants, permanent: details.permanent };
+    return { name: meeting.name, token, url, code: details.code, endsAt: details.endsAt, maxParticipants: details.maxParticipants };
 }
 
 function showRoom(visible) {
@@ -1130,13 +1156,11 @@ chatEl.querySelector('#chat-form').addEventListener('submit', async (event) => {
     try {
         const message = { id: newChatId(), name: meeting.name, text };
         await local().publishData(encodeChatMessage(text, message.id), { reliable: true, topic: CHAT_TOPIC });
-        addChatMessage(message, true);
-        // Der Chat eines permanenten Meetings bleibt auf dem Server
-        if (meeting.permanent) {
-            storeChatMessage(meeting.code, message).then((response) => {
-                if (!response.ok && room) showNotice('Die Nachricht ist angekommen, wurde aber nicht gespeichert.');
-            });
-        }
+        // Auf dem Server bleibt sie, solange das Meeting besteht
+        storeChatMessage(meeting.code, message).then((response) => {
+            if (!response.ok && room) showNotice('Die Nachricht ist angekommen, wurde aber nicht gespeichert.');
+        });
+        addChatMessage({ ...message, removable: true }, true);
     } catch {
         // Der Text ist nicht verloren: er steht wieder im Feld
         if (chatInput.value === '') chatInput.value = text;
@@ -1145,6 +1169,9 @@ chatEl.querySelector('#chat-form').addEventListener('submit', async (event) => {
 });
 
 function receiveChatMessage(payload, participant) {
+    // Dass eine Nachricht entfernt wurde, glaubt die Seite nur dem Server (ohne Teilnehmer)
+    const removed = participant ? null : decodeChatRemoval(payload);
+    if (removed) return dropChatMessage(removed);
     const message = decodeChatMessage(payload);
     if (!message) return;
 
@@ -1160,11 +1187,19 @@ function receiveChatMessage(payload, participant) {
     }
 }
 
-// Nimmt eine gerade geschriebene Nachricht auf und zeigt sie. Im permanenten Meeting steht
-// die Uhrzeit dabei, denn dort bleiben Nachrichten über Tage stehen. Liefert false, wenn
-// sie schon da ist
+// Nimmt eine entfernte Nachricht aus dem Chat
+function dropChatMessage(id) {
+    if (!chatLog.remove(id)) return;
+    const item = [...chatMessages.children].find((element) => element.dataset.id === id);
+    // Stand der Fokus auf dem x, käme er sonst abhanden
+    if (item?.contains(document.activeElement)) chatInput.focus();
+    item?.remove();
+}
+
+// Nimmt eine gerade geschriebene Nachricht auf und zeigt sie mit Uhrzeit. Liefert false,
+// wenn sie schon da ist
 function addChatMessage(message, own) {
-    const entry = meeting?.permanent ? { ...message, at: new Date().toISOString() } : message;
+    const entry = { ...message, at: new Date().toISOString() };
     if (!chatLog.add(entry)) return false;
     appendChatMessage(entry, own);
     return true;
@@ -1172,20 +1207,24 @@ function addChatMessage(message, own) {
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-// Kennzeichen dieses Browsers. Damit beginnt die Kennung jeder eigenen Nachricht: So stehen
-// sie auch nach dem Neuladen und im Chat eines permanenten Meetings noch Tage später als
-// eigene da
-const chatOwner = (() => {
-    const fresh = randomId();
+// Ein zufälliger Wert, den sich dieser Browser merkt
+function rememberedId(name, fresh) {
     try {
-        const stored = localStorage.getItem('meet:chat-kennzeichen');
-        if (/^[0-9a-f]{16}$/.test(stored ?? '')) return stored;
-        localStorage.setItem('meet:chat-kennzeichen', fresh);
+        const stored = localStorage.getItem(name);
+        if (/^[0-9a-f]+$/.test(stored ?? '') && stored.length === fresh.length) return stored;
+        localStorage.setItem(name, fresh);
     } catch {
-        // Ohne Speicher gilt es bis zum Neuladen
+        // Ohne Speicher gilt er bis zum Neuladen
     }
     return fresh;
-})();
+}
+
+// Kennzeichen dieses Browsers. Damit beginnt die Kennung jeder eigenen Nachricht: So stehen
+// sie auch nach dem Neuladen und im Vorabchat noch Tage später als eigene da
+const chatOwner = rememberedId('meet:chat-kennzeichen', randomId());
+// Das Kennzeichen sehen alle. Zum Entfernen verlangt der Server deshalb diesen Schlüssel, den
+// sonst niemand kennt
+const chatKey = rememberedId('meet:chat-schluessel', randomId() + randomId());
 
 const newChatId = () => `${chatOwner}-${randomId()}`;
 const isOwnMessage = ({ id }) => Boolean(id?.startsWith(`${chatOwner}-`));
@@ -1196,8 +1235,8 @@ const isOwnMessage = ({ id }) => Boolean(id?.startsWith(`${chatOwner}-`));
 // die Leitungen noch im Aufbau sind, deshalb wird sie wiederholt
 async function syncChatHistory(current) {
     historyAnswered = false;
-    // Den Chat eines permanenten Meetings hat der Server, auch das vorab Geschriebene
-    if (meeting.permanent && (await loadStoredChat(current))) return;
+    // Der Server hat den Chat, auch das vorab Geschriebene
+    if (await loadStoredChat(current)) return;
     if (room !== current) return;
     if (chatLog.messages.length) await sendChatHistory(current);
     for (let attempt = 0; attempt < HISTORY_ATTEMPTS; attempt += 1) {
@@ -1214,9 +1253,15 @@ async function syncChatHistory(current) {
 // Holt den gespeicherten Chat in den Raum. Liefert false, wenn das nicht ging: Dann hilft
 // der Weg über die anderen im Meeting
 async function loadStoredChat(current) {
+    // Was nach einem Abriss noch dasteht, kann inzwischen entfernt worden sein
+    const before = chatLog.messages.map(({ id }) => id);
     const response = await request('GET', `/api/meetings/${meeting.code}/chat`);
     if (!response.ok) return false;
-    if (room === current && chatLog.merge({ after: null, messages: readStoredChat(response.data) }) > 0) renderChat();
+    if (room !== current) return true;
+    const stored = readStoredChat(response.data);
+    const known = new Set(stored.map(({ id }) => id));
+    for (const id of before) if (!known.has(id)) dropChatMessage(id);
+    if (chatLog.merge({ after: null, messages: stored }) > 0) renderChat();
     return true;
 }
 
@@ -1286,15 +1331,30 @@ function updateChatBadge() {
     chatBadge.hidden = unread.count === 0;
 }
 
-function appendChatMessage({ name, text, at }, own, list = chatMessages) {
+function appendChatMessage({ id, name, text, at, removable }, own, list = chatMessages) {
     const item = document.createElement('li');
     item.className = `chat-message${own ? ' own' : ''}`;
+    if (id) item.dataset.id = id;
     const sender = document.createElement('span');
     sender.className = 'chat-sender';
-    sender.textContent = at ? `${name} · ${formatDateTime(at)}` : name;
+    sender.textContent = at ? `${name} · ${formatChatTime(at)}` : name;
     const body = document.createElement('p');
     body.textContent = text;
     item.append(sender, body);
+    if (own && removable) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'icon-button chat-remove';
+        remove.title = 'Nachricht entfernen';
+        remove.setAttribute('aria-label', `Nachricht entfernen: ${text}`);
+        remove.innerHTML = icon('close');
+        remove.addEventListener('click', async () => {
+            remove.disabled = true;
+            await removeOwnMessage(id);
+            remove.disabled = false;
+        });
+        item.append(remove);
+    }
     list.append(item);
     list.scrollTop = list.scrollHeight;
 }

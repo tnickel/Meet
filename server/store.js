@@ -59,7 +59,8 @@ export class MeetingStore {
         return meeting;
     }
 
-    // Der gespeicherte Chat eines (permanenten) Meetings: { id, name, text, at }, älteste zuerst
+    // Der gespeicherte Chat eines Meetings: { id, name, text, at, keyHash }, älteste zuerst.
+    // keyHash: Wer den Schlüssel dazu hat, schrieb die Nachricht und darf sie entfernen
     chat(code) {
         const messages = this.meetings.get(code)?.chat;
         return Array.isArray(messages) ? messages : [];
@@ -72,6 +73,11 @@ export class MeetingStore {
         if (messages.some((known) => known.id === message.id)) return false;
         this.update(code, { chat: [...messages, message].slice(-max) });
         return true;
+    }
+
+    // Nimmt eine Nachricht aus dem Chat
+    removeChatMessage(code, id) {
+        this.update(code, { chat: this.chat(code).filter((message) => message.id !== id) });
     }
 
     // Eine Gruppe der Einstellungen, etwa getSetting('siren'). Fehlt sie, ein leeres Objekt

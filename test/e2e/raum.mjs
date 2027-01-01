@@ -252,7 +252,7 @@ export async function run({ env, t, check }) {
 
     await a.click('#toggle-chat');
     await a.waitFor(`document.querySelector('#chat-messages .chat-message:not(.own) p')?.textContent === 'Hallo aus Berlin!'`, { label: 'Anna liest die Nachricht' });
-    check('der Chat der anderen Seite zeigt Absender und Text', (await a.evaluate(`document.querySelector('#chat-messages .chat-message:not(.own) .chat-sender').textContent`)) === 'Ben');
+    check('der Chat der anderen Seite zeigt Absender, Uhrzeit und Text', /^Ben · \d{2}:\d{2} Uhr$/.test(await a.evaluate(`document.querySelector('#chat-messages .chat-message:not(.own) .chat-sender').textContent`)));
     check('das Fähnchen verschwindet beim Öffnen des Chats', (await a.evaluate(`document.getElementById('chat-badge').hidden`)) === true);
     check('das Schließen-Kreuz des Chats ist groß genug für einen Finger (44 px)', await a.evaluate(`(() => { const r = document.getElementById('chat-close').getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })()`));
     check('Bedienleiste und Chat-Feld tragen Namen für Vorlesegeräte', await a.evaluate(`document.querySelector('.controls').getAttribute('aria-label') === 'Bedienung' && document.getElementById('chat-input').getAttribute('aria-label') === 'Nachricht'`));
@@ -368,7 +368,7 @@ export async function run({ env, t, check }) {
     await inRoom(b);
     await b.waitFor(`document.querySelectorAll('#tiles .tile').length === 2`);
     await a.waitFor(`document.querySelectorAll('#tiles .tile').length === 2`, { label: 'Ben ist zurück' });
-    const chatOn = (page) => page.evaluate(`[...document.querySelectorAll('#chat-messages .chat-message')].map((el) => (el.classList.contains('own') ? 'eigene ' : '') + el.querySelector('.chat-sender').textContent + ': ' + el.querySelector('p').textContent.slice(0, 20)).join(' | ')`);
+    const chatOn = (page) => page.evaluate(`[...document.querySelectorAll('#chat-messages .chat-message')].map((el) => (el.classList.contains('own') ? 'eigene ' : '') + el.querySelector('.chat-sender').textContent.split(' · ')[0] + ': ' + el.querySelector('p').textContent.slice(0, 20)).join(' | ')`);
     const chatOfBen = `eigene Ben: Hallo aus Berlin! | Anna: ${'x'.repeat(20)}`;
     await b.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length >= 2`, { label: 'Ben: der Chatverlauf ist wieder da' }).catch(() => {});
     check('erneutes Beitreten: der Chatverlauf ist wieder da, die eigene Nachricht als eigene', (await chatOn(b)) === chatOfBen, await chatOn(b));
@@ -415,8 +415,20 @@ export async function run({ env, t, check }) {
     await t.close(ben);
     await t.close(back);
     const later = await t.enter('Ben', meeting.code);
-    await sleep(2500);
-    check('waren alle draußen, ist der Chat leer', (await chatOn(later.page)) === '', await chatOn(later.page));
+    await later.page.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length >= 2`, { label: 'Ben: der Chat, nachdem alle draußen waren' }).catch(() => {});
+    check('waren alle draußen, ist der Chat trotzdem noch da', (await chatOn(later.page)) === `Ben: Hallo aus Berlin! | Anna: ${'x'.repeat(20)}`, await chatOn(later.page));
+
+    // Allein im Meeting schreiben, verlassen, wieder beitreten
+    await later.page.click('#toggle-chat');
+    await later.page.type('#chat-input', 'nur ich');
+    await later.page.evaluate(`document.getElementById('chat-form').requestSubmit()`);
+    await later.page.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length === 3`);
+    await sleep(300);
+    await t.leave(later.page);
+    await later.page.click('#join-button');
+    await inRoom(later.page);
+    await later.page.waitFor(`document.querySelectorAll('#chat-messages .chat-message').length === 3`, { label: 'Ben: allein geschrieben, nach dem Wiederkommen noch da' }).catch(() => {});
+    check('allein geschrieben, verlassen, wieder beigetreten: die eigene Nachricht ist noch da', (await chatOn(later.page)).endsWith('| eigene Ben: nur ich'), await chatOn(later.page));
     await t.close(later);
 
     // ─── Vorabchat permanenter Meetings ───
@@ -467,6 +479,22 @@ export async function run({ env, t, check }) {
     await inChat(dora, 3);
     await sleep(500);
     check('im permanenten Meeting steht die eigene Nachricht nur einmal da', (await texts(dora)).split('Komm rein').length === 2, await texts(dora));
+
+    // Das x an eigenen Nachrichten: weg bei allen, drinnen wie draußen
+    const removable = (page, list) => page.evaluate(`[...document.querySelectorAll('${list} .chat-message')].filter((el) => el.querySelector('.chat-remove')).map((el) => el.querySelector('p').textContent).join(' | ')`);
+    check('ein x haben nur die eigenen Nachrichten', (await removable(dora, '#chat-messages')) === 'Wann hast du Zeit? | Komm rein', await removable(dora, '#chat-messages'));
+    await dora.type('#chat-input', 'Vertipt');
+    await dora.evaluate(`document.getElementById('chat-form').requestSubmit()`);
+    await inChat(dora, 4);
+    await dora.click('#chat-messages .chat-message:last-child .chat-remove');
+    await inChat(dora, 3);
+    check('das x entfernt die eigene Nachricht im Meeting', !(await texts(dora)).includes('Vertipt'), await texts(dora));
+    await leaveNote(emil, 'Falsch');
+    await inChat(dora, 4);
+    await emil.click('#pre-chat-messages .chat-message:last-child .chat-remove');
+    await inChat(dora, 3);
+    check('im Vorabchat Entferntes verschwindet auch im Meeting', !(await texts(dora)).includes('Falsch') && !(await preChat(emil)).includes('Falsch') && !(await preChat(emil)).includes('Vertipt'), await preChat(emil));
+
     await t.leave(dora);
     await dora.waitFor(`document.querySelectorAll('#pre-chat-messages .chat-message').length === 3`, { label: 'nach dem Verlassen ist der Chat wieder auf der Einstiegsseite' });
     check('permanentes Meeting: der Chat bleibt, auch wenn alle gegangen sind', (await preChat(dora)) === 'eigene Dora: Wann hast du Zeit? | Emil: Jetzt gleich! | eigene Dora: Komm rein', await preChat(dora));

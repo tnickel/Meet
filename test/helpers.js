@@ -76,6 +76,11 @@ export class FakeLiveKit {
         this.chats.push({ code, ...message });
     }
 
+    async sendChatRemoval(code, id) {
+        this.maybeFail();
+        this.chats.push({ code, remove: id });
+    }
+
     async countParticipants(code) {
         this.maybeFail();
         return this.rooms.get(code)?.size || 0;

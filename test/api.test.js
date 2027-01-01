@@ -1283,7 +1283,7 @@ describe('Sirene beim Beitritt (Homey)', () => {
     });
 });
 
-describe('Chat permanenter Meetings (/api/meetings/:code/chat)', () => {
+describe('Chat der Meetings (/api/meetings/:code/chat)', () => {
     const setup = async (options) => {
         const running = await start(options);
         running.store.add({ code: '12345678', permanent: true, title: '', startsAt: minutesFromNow(-10) });
@@ -1323,7 +1323,7 @@ describe('Chat permanenter Meetings (/api/meetings/:code/chat)', () => {
         assert.match(sent.body.messages[0].id, /^[\w-]{1,80}$/);
     });
 
-    it('lehnt leere Angaben, unbekannte Zahlen, Meetings mit Zeitraum und beendete ab', async () => {
+    it('lehnt leere Angaben, unbekannte Zahlen, noch nicht begonnene und beendete Meetings ab', async () => {
         const { read, write, store } = await setup();
         for (const body of [{}, { name: 'Kira' }, { text: 'Hallo' }, { name: ' ', text: 'x' }, { name: 'Kira', text: ' \n ' }]) {
             assert.equal((await write(body)).status, 400);
@@ -1333,8 +1333,9 @@ describe('Chat permanenter Meetings (/api/meetings/:code/chat)', () => {
             assert.equal((await read(code)).status, 404);
             assert.equal((await write(join, code)).status, 404);
         }
-        assert.equal((await read('123456')).status, 409);
-        assert.equal((await write(join, '123456')).status, 409);
+        store.add(meetingData('222222', minutesFromNow(10), minutesFromNow(30)));
+        assert.equal((await read('222222')).status, 409);
+        assert.equal((await write(join, '222222')).status, 409);
         store.update('12345678', { endedAt: minutesFromNow(0) });
         assert.equal((await read()).status, 410);
         assert.equal((await write(join)).status, 410);
@@ -1373,12 +1374,36 @@ describe('Chat permanenter Meetings (/api/meetings/:code/chat)', () => {
         assert.deepEqual(store.chat('12345678'), []);
     });
 
-    it('sagt der Einstiegsseite und beim Beitritt, dass das Meeting permanent ist', async () => {
+    it('hebt auch den Chat eines Meetings mit Zeitraum auf', async () => {
+        const { read, write } = await setup();
+        await write({ name: 'Anna', text: 'bin gleich zurück' }, '123456');
+        assert.deepEqual((await read('123456')).body.messages.map(({ text }) => text), ['bin gleich zurück']);
+    });
+
+    it('entfernt eine Nachricht nur für den, der sie schrieb, und sagt es dem Raum', async () => {
+        const { read, write, call, livekit, store } = await setup();
+        const key = 'a'.repeat(32);
+        const remove = (id, body) => call('DELETE', `/api/meetings/12345678/chat/${id}`, { body, keepCookie: false });
+        await write({ id: 'mine', name: 'Thomas', text: 'vertipt', key });
+        await write({ id: 'old', name: 'Thomas', text: 'ohne Schlüssel' });
+        // Der Schlüssel geht nicht hinaus und liegt nicht offen in der Datei
+        const seen = await read();
+        assert.deepEqual(seen.body.messages.map(({ removable }) => removable), [true, undefined]);
+        assert.equal(/key|aaaa/i.test(seen.text), false);
+        assert.equal(JSON.stringify(store.chat('12345678')).includes(key), false);
+
+        for (const body of [{}, { key: 'b'.repeat(32) }, { key: store.chat('12345678')[0].keyHash }]) assert.equal((await remove('mine', body)).status, 403);
+        assert.equal((await remove('old', {})).status, 403);
+        assert.equal((await remove('old', { key })).status, 403);
+        assert.equal((await remove('mine', { key })).body.messages.length, 1);
+        assert.deepEqual(livekit.chats.at(-1), { code: '12345678', remove: 'mine' });
+        assert.equal((await remove('mine', { key })).status, 404);
+    });
+
+    it('sagt der Einstiegsseite, dass das Meeting permanent ist', async () => {
         const { call } = await setup();
         const state = async (code) => (await call('GET', `/api/meetings/${code}`, { keepCookie: false })).body.meeting.permanent;
-        const join = async (code) => (await call('POST', '/api/join', { body: { code, name: 'Kira' }, keepCookie: false })).body.meeting.permanent;
-        assert.deepEqual([await state('12345678'), await join('12345678')], [true, true]);
-        assert.deepEqual([await state('123456'), await join('123456')], [undefined, undefined]);
+        assert.deepEqual([await state('12345678'), await state('123456')], [true, undefined]);
     });
 });
 

@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import { LiveKitService, isNotFound } from '../server/livekit.js';
 import { limits } from '../server/config.js';
-import { decodeChatMessage } from '../src/client/chat.js';
+import { decodeChatMessage, decodeChatRemoval } from '../src/client/chat.js';
 
 const API_KEY = 'devkey';
 // Die Länge ist Mindestvoraussetzung der LiveKit-Bibliothek
@@ -158,5 +158,13 @@ describe('LiveKitService: Chat in den Raum geben', () => {
             throw Object.assign(new Error('weg'), { code: 'not_found' });
         };
         await service.sendChat('12345678', { id: 'a-1', name: 'Kira', text: 'Hallo' });
+    });
+
+    it('meldet eine entfernte Nachricht', async () => {
+        const { service } = makeService();
+        const sent = [];
+        service.client.sendData = async (room, data, _kind, options) => sent.push([room, decodeChatRemoval(data), options.topic]);
+        await service.sendChatRemoval('12345678', 'a-1');
+        assert.deepEqual(sent, [['12345678', 'a-1', 'chat']]);
     });
 });

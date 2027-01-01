@@ -46,7 +46,7 @@ export function meetingStatusText(meeting) {
     }
 }
 
-// Eine Nachricht im Chat eines permanenten Meetings ließ sich nicht speichern
+// Eine Nachricht im Vorabchat ließ sich nicht speichern
 export function chatErrorMessage({ status }) {
     switch (status) {
         case 404:

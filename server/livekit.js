@@ -54,6 +54,17 @@ export class LiveKitService {
         }
     }
 
+    // Sagt allen im Raum, dass der Verfasser eine Chatnachricht entfernt hat. Die Seiten
+    // glauben das nur dem Server, nicht anderen Teilnehmern
+    async sendChatRemoval(code, id) {
+        const payload = new TextEncoder().encode(JSON.stringify({ t: 'chat', remove: id }));
+        try {
+            await this.client.sendData(code, payload, DataPacket_Kind.RELIABLE, { topic: 'chat' });
+        } catch (err) {
+            if (!isNotFound(err)) throw err;
+        }
+    }
+
     async countParticipants(code) {
         let participants;
         try {

@@ -25,7 +25,7 @@ export const limits = {
     // Falsche Meeting-Zahlen je Minute, über alle Adressen zusammen. Danach nimmt der
     // Server kurz keine neuen Zahlen an: Raten mit vielen Adressen lohnt sich so nicht
     wrongCodesPerMinute: 100,
-    // Der Chat eines permanenten Meetings liegt auf dem Server: Zeichen je Nachricht (wie
+    // Der Chat eines Meetings liegt auf dem Server: Zeichen je Nachricht (wie
     // CHAT_MAX_LENGTH im Browser) und wie viele Nachrichten je Meeting bleiben (die neuesten)
     chatTextMaxLength: 500,
     chatMaxMessages: 500,

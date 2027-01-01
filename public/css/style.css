@@ -905,6 +905,24 @@ select.input {
     white-space: pre-wrap;
 }
 
+.chat-message {
+    position: relative;
+}
+
+/* Das x an eigenen Nachrichten: entfernt sie bei allen */
+.chat-message:has(.chat-remove) {
+    padding-right: 2.6rem;
+}
+
+.chat-remove {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 2.4rem;
+    height: 2.4rem;
+    font-size: 0.8rem;
+}
+
 .chat-sender {
     display: block;
     font-size: 0.75rem;

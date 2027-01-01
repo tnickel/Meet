@@ -308,7 +308,7 @@ export function createApp({
         }
         return undefined;
     };
-    // Der Chat permanenter Meetings: Lesen und Schreiben haben je ein eigenes Budget
+    // Der Chat der Meetings: Lesen und Schreiben haben je ein eigenes Budget
     const chatReadLimiter = new RateLimiter({ windowMs: 60_000, max: 60 });
     const chatWriteLimiter = new RateLimiter({ windowMs: 60_000, max: 30 });
     // Sucht das Meeting, dessen Chat gefragt ist. Wer Zahlen rät, stößt hier an dieselben
@@ -327,10 +327,17 @@ export function createApp({
         }
         const meeting = findMeeting(code, ip, res, { countMiss: !variety.known });
         if (!meeting) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
-        if (!meeting.permanent) throw new ApiError(409, 'Einen Chat außerhalb des Meetings gibt es nur bei permanenten Meetings.');
-        if (statusOf(meeting, now()) !== 'active') throw new ApiError(410, 'Dieses Meeting ist beendet.');
+        const status = statusOf(meeting, now());
+        if (status === 'scheduled') throw new ApiError(409, 'Das Meeting hat noch nicht begonnen.');
+        if (status !== 'active') throw new ApiError(410, 'Dieses Meeting ist beendet.');
         return meeting;
     };
+    // Jeder Browser schickt mit seinen Nachrichten einen geheimen Schlüssel mit. Gespeichert
+    // wird nur sein Hash, und auch der geht nie hinaus: Die anderen erfahren allein, dass
+    // sich die Nachricht entfernen lässt (removable)
+    const chatKeyHash = (key) =>
+        typeof key === 'string' && /^[0-9a-f]{32}$/.test(key) ? crypto.createHash('sha256').update(key).digest('hex') : null;
+    const publicChat = (code) => store.chat(code).map(({ keyHash, ...message }) => ({ ...message, ...(keyHash ? { removable: true } : {}) }));
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
 
@@ -458,14 +465,15 @@ export function createApp({
         }),
     );
 
-    // Der Chat eines permanenten Meetings. Er liegt auf dem Server, damit sich schon vor dem
-    // Meeting Nachrichten hinterlassen lassen, und läuft im Meeting weiter. Zugang hat, wer
-    // die Meeting-Zahl kennt: Mit ihr käme man auch ins Meeting selbst
+    // Der Chat eines Meetings. Er liegt auf dem Server, solange das Meeting besteht: So ist er
+    // auch nach dem Wiederkommen noch da, wenn zwischendurch niemand drin war. Bei permanenten
+    // Meetings steht er schon auf der Einstiegsseite (Vorabchat). Zugang hat, wer die
+    // Meeting-Zahl kennt: Mit ihr käme man auch ins Meeting selbst
     app.get(
         '/api/meetings/:code/chat',
         handle((req, res) => {
             const { code } = findChatMeeting(req, res, chatReadLimiter);
-            res.json({ messages: store.chat(code) });
+            res.json({ messages: publicChat(code) });
         }),
     );
 
@@ -480,7 +488,8 @@ export function createApp({
             // Die Kennung vergibt der Browser: An ihr erkennen alle dieselbe Nachricht wieder,
             // auch wenn sie im Meeting schon direkt ankam
             const id = typeof body.id === 'string' && /^[\w-]{1,80}$/.test(body.id) ? body.id : crypto.randomUUID();
-            const message = { id, name, text, at: isoNow(now) };
+            const keyHash = chatKeyHash(body.key);
+            const message = { id, name, text, at: isoNow(now), ...(keyHash ? { keyHash } : {}) };
             if (store.addChatMessage(code, message, config.limits.chatMaxMessages)) {
                 // Name und Text gehören nicht ins Protokoll
                 log.info(`Chatnachricht ${code} von ${clientIp(req)}`);
@@ -489,7 +498,25 @@ export function createApp({
                     log.warn(`Chatnachricht ${code} nicht in den Raum weitergegeben: ${err?.message || err}`);
                 });
             }
-            res.status(201).json({ messages: store.chat(code) });
+            res.status(201).json({ messages: publicChat(code) });
+        }),
+    );
+
+    // Eine eigene Nachricht entfernen. Nur wer den Schlüssel hat, mit dem sie geschrieben wurde
+    app.delete(
+        '/api/meetings/:code/chat/:id',
+        handle((req, res) => {
+            const { code } = findChatMeeting(req, res, chatWriteLimiter);
+            const message = store.chat(code).find(({ id }) => id === req.params.id);
+            if (!message) throw new ApiError(404, 'Diese Nachricht gibt es nicht mehr.');
+            const keyHash = chatKeyHash(req.body?.key);
+            if (!keyHash || keyHash !== message.keyHash) throw new ApiError(403, 'Entfernen kann eine Nachricht nur, wer sie geschrieben hat.');
+            store.removeChatMessage(code, message.id);
+            log.info(`Chatnachricht ${code} entfernt von ${clientIp(req)}`);
+            livekit.sendChatRemoval(code, message.id).catch((err) => {
+                log.warn(`Entfernte Chatnachricht ${code} nicht in den Raum gemeldet: ${err?.message || err}`);
+            });
+            res.json({ messages: publicChat(code) });
         }),
     );
 
@@ -573,7 +600,7 @@ export function createApp({
                 res.json({
                     url: config.livekit.publicUrl,
                     token,
-                    meeting: { code, endsAt: current.endsAt, maxParticipants, ...(current.permanent ? { permanent: true } : {}) },
+                    meeting: { code, endsAt: current.endsAt, maxParticipants },
                 });
             } catch (err) {
                 if (err instanceof ApiError) throw err;

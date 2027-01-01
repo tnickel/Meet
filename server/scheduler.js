@@ -73,7 +73,8 @@ export class MeetingScheduler {
             try {
                 if (await this.keepsRunning(meeting.code, now)) continue;
                 await this.livekit.deleteRoom(meeting.code);
-                this.store.update(meeting.code, { closedAt: new Date(now).toISOString(), overtime: undefined });
+                // Der gespeicherte Chat geht mit dem Meeting
+                this.store.update(meeting.code, { closedAt: new Date(now).toISOString(), overtime: undefined, chat: undefined });
                 this.emptySince.delete(meeting.code);
                 this.failedAt.delete(meeting.code);
             } catch (err) {
