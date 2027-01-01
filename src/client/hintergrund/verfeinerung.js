@@ -5,8 +5,12 @@
 //     angewendet: Die Kante rückt dorthin, wo im Bild wirklich eine ist. Das kommt auch mit
 //     gemusterter Kleidung und unruhigem Hintergrund zurecht. Nur am Rand der Person; weit
 //     drinnen und weit draußen bleibt das Modell.
-//  2. In der Zeit glätten: wo sich das Bild nicht ändert, wird das Flackern gemittelt; wo es
-//     sich ändert oder das Modell seine Meinung deutlich wechselt, folgt die Deckkraft gleich.
+//  2. Den Umriss merken: Wer vor der Kamera sitzt, bleibt meist, wo er ist. Darum merkt sich
+//     diese Datei den Umriss und dazu das Kamerabild, zu dem er gehört. Solange sich das Bild an
+//     einer Stelle nicht ändert, gilt dort der gemerkte Umriss, auch wenn das Modell schwankt
+//     (das wäre das Flimmern). Wo sich etwas bewegt, wird er sofort nachgeführt. Mitten in der
+//     Person wird langsamer gelöscht als ergänzt: lieber kurz ein Stück Raum als ein Loch im
+//     Körper.
 //  3. Farben säubern („entmischen"): an der Kante und in Haaren stammt die Farbe teils vom alten
 //     Hintergrund. Er wird herausgerechnet; in dünnen Haaren zählt die Farbe aus dem Inneren.
 //  4. Zusammensetzen: Person vor Weichzeichner oder Bild. Der Weichzeichner verschwimmt nur
@@ -185,6 +189,74 @@ void main() {
     v_out = vec4(a, mittel.a - dot(a, f));
 }`;
 
+// Was sich gegenüber dem gemerkten Bild geändert hat: je Farbe (0,5 ist unverändert), im
+// vierten Kanal der Betrag. Die kleinste Zwischenstufe davon ist der Mittelwert des ganzen Bilds:
+// so weit ändert es sich durch Belichtung und Rauschen von selbst
+const BEWEGUNG = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 v_out;
+uniform sampler2D u_klein;
+uniform sampler2D u_gedaechtnis;
+void main() {
+    vec3 d = clamp(texture(u_klein, v_uv).rgb - texture(u_gedaechtnis, v_uv).rgb, -0.1, 0.1);
+    v_out = vec4(d * 5.0 + 0.5, max(abs(d.r), max(abs(d.g), abs(d.b))) * 10.0);
+}`;
+
+const AENDERUNGSTEIL = `
+uniform sampler2D u_bewegung;
+uniform float u_reaktion;
+uniform float u_rauschen;
+// 0: hier ist alles wie gemerkt, 1: hier hat sich etwas bewegt
+float aenderung(vec2 uv) {
+    vec4 ganz = textureLod(u_bewegung, vec2(0.5), 20.0);
+    vec3 d = abs(textureLod(u_bewegung, uv, 1.0).rgb - ganz.rgb) / 5.0;
+    float ab = u_reaktion + u_rauschen * 0.1 * ganz.a;
+    return smoothstep(ab, 2.0 * ab, max(d.r, max(d.g, d.b)));
+}`;
+
+// Bewegung (rot) und gemerkter Umriss (grün), um danach über die Umgebung gemittelt zu werden
+const NAEHE = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 v_out;
+uniform sampler2D u_gedaechtnis;${AENDERUNGSTEIL}
+void main() {
+    v_out = vec4(aenderung(v_uv), texture(u_gedaechtnis, v_uv).a, 0.0, 1.0);
+}`;
+
+// Führt den gemerkten Umriss nach. Ergebnis: das gemerkte Bild mit dem Umriss im vierten Kanal,
+// und dazu, wie schnell hier ergänzt (rot) und gelöscht (grün) werden darf
+const GEDAECHTNIS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+layout(location = 0) out vec4 v_gedaechtnis;
+layout(location = 1) out vec4 v_tempo;
+uniform sampler2D u_klein;
+uniform sampler2D u_gedaechtnis;
+uniform sampler2D u_naehe;
+uniform float u_ruhetempo;
+uniform float u_schutz;
+uniform float u_mindestens;${AENDERUNGSTEIL}
+void main() {
+    vec4 jetzt = texture(u_klein, v_uv);
+    vec4 gemerkt = texture(u_gedaechtnis, v_uv);
+    vec2 naehe = texture(u_naehe, v_uv).rg;
+    // Auch Bewegung nebenan zählt: Gibt die Person eine Stelle frei, die ihr in der Farbe
+    // gleicht, ändert sich dort selbst fast nichts
+    float folgen = max(aenderung(v_uv), smoothstep(0.03, 0.25, naehe.r));
+    float ergaenzen = mix(min(1.0, 2.0 * u_ruhetempo), 1.0, folgen);
+    float innen = smoothstep(0.85, 0.99, naehe.g);
+    float loeschen = mix(u_ruhetempo, 1.0, folgen) * (1.0 - 0.9 * u_schutz * innen);
+    vec2 tempo = max(vec2(ergaenzen, loeschen), vec2(u_mindestens));
+    float hier = jetzt.a > gemerkt.a ? tempo.r : tempo.g;
+    // Das Bild wird nur so weit übernommen wie der Umriss. Sonst gälte eine Änderung als
+    // erledigt, bevor der Umriss ihr gefolgt ist
+    float bildTempo = mix(max(folgen, max(0.05, u_mindestens)), hier, smoothstep(0.05, 0.3, abs(jetzt.a - gemerkt.a)));
+    v_gedaechtnis = vec4(mix(gemerkt.rgb, jetzt.rgb, bildTempo), mix(gemerkt.a, jetzt.a, hier));
+    v_tempo = vec4(tempo, 0.0, 1.0);
+}`;
+
 const DECKKRAFT = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -192,35 +264,31 @@ out vec4 v_out;
 uniform sampler2D u_bild;
 uniform sampler2D u_gerade;
 uniform sampler2D u_umgebung;
-uniform sampler2D u_klein;
-uniform sampler2D u_kleinVorher;
+uniform sampler2D u_tempo;
 uniform sampler2D u_vorher;
 uniform float u_kante;
-uniform float u_zeit;${MODELLTEIL}
+uniform float u_zugabe;
+uniform vec2 u_band;
+uniform float u_weichheit;${MODELLTEIL}
 void main() {
     float q = modell(v_uv);
+    float umgebung = texture(u_umgebung, v_uv).a;
     if (u_kante > 0.0) {
         vec4 gerade = texture(u_gerade, v_uv);
         float genau = clamp(dot(gerade.rgb, texture(u_bild, v_uv).rgb - 0.5) + gerade.a, 0.0, 1.0);
-        // Nur am Rand: wo in der Umgebung weder alles Person noch alles Hintergrund ist
-        float umgebung = texture(u_umgebung, v_uv).a;
-        float rand = smoothstep(0.02, 0.2, umgebung) * (1.0 - smoothstep(0.8, 0.98, umgebung));
-        q = mix(q, genau, rand * u_kante);
+        // Nur am Rand: weit drinnen gilt Person, weit draußen Hintergrund
+        genau = mix(genau, step(0.5, umgebung), 1.0 - smoothstep(u_band.x, u_band.y, umgebung) * (1.0 - smoothstep(1.0 - u_band.y, 1.0 - u_band.x, umgebung)));
         // Zaghafte Reste werden eindeutig, die Kante selbst bleibt weich
-        q = mix(q, smoothstep(0.1, 0.9, q), u_kante);
+        genau = smoothstep(0.5 - u_weichheit, 0.5 + u_weichheit, genau);
+        q = mix(q, genau, u_kante);
     }
-    if (u_zeit > 0.0) {
-        // Verglichen wird das verkleinerte Bild: dort ist das Rauschen der Kamera gemittelt
-        vec3 unterschied = abs(texture(u_klein, v_uv).rgb - texture(u_kleinVorher, v_uv).rgb);
-        float aenderung = max(unterschied.r, max(unterschied.g, unterschied.b));
-        float vorher = texture(u_vorher, v_uv).r;
-        float folgen = max(smoothstep(0.02, 0.07, aenderung), smoothstep(0.2, 0.5, abs(q - vorher)));
-        // Was jetzt eindeutig Hintergrund oder Person ist, gilt sofort: sonst zöge eine bewegte
-        // Person vor einfarbigem Grund einen Schleier hinter sich her
-        folgen = max(folgen, smoothstep(0.42, 0.49, abs(q - 0.5)));
-        q = mix(vorher, q, mix(1.0 - u_zeit, 1.0, folgen));
-    }
-    v_out = vec4(q, 0.0, 0.0, 1.0);
+    // Rand zugeben oder wegnehmen: In der gemittelten Umgebung steigt der Umriss vom Rand aus
+    // gleichmäßig an, eine andere Schwelle verschiebt ihn
+    if (u_zugabe > 0.0) q = max(q, smoothstep(0.45, 0.55, umgebung + u_zugabe));
+    if (u_zugabe < 0.0) q = min(q, smoothstep(0.45, 0.55, umgebung + u_zugabe));
+    float vorher = texture(u_vorher, v_uv).r;
+    vec2 tempo = texture(u_tempo, v_uv).rg;
+    v_out = vec4(mix(vorher, q, q > vorher ? tempo.r : tempo.g), 0.0, 0.0, 1.0);
 }`;
 
 const KOPIEREN = `#version 300 es
@@ -268,7 +336,7 @@ function zielAnlegen(gl, breite, hoehe, intern, typ, { anzahl = 1, filter = gl.L
         gl.bindTexture(gl.TEXTURE_2D, textur);
         gl.texImage2D(gl.TEXTURE_2D, 0, intern, breite, hoehe, 0, gl.RGBA, typ, null);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.NEAREST ? gl.NEAREST : gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, textur, 0);
@@ -361,7 +429,8 @@ export function createRefinement(gl) {
     let alphaBogen = [0, 1];
     // Das Kamerabild
     let bild = null;
-    let hatVorher = false;
+    // So viele Bilder stecken schon im gemerkten Umriss
+    let bilder = 0;
     let deckIndex = 0;
     const hintergrundTextur = gl.createTexture();
     let hintergrundQuelle = null;
@@ -398,14 +467,18 @@ export function createRefinement(gl) {
             hoehe = neuHoehe;
             const kleinBreite = Math.max(1, Math.round(breite / 4));
             const kleinHoehe = Math.max(1, Math.round(hoehe / 4));
-            const klein = () => zielAnlegen(gl, kleinBreite, kleinHoehe, intern, typ);
+            const klein = (wahl) => zielAnlegen(gl, kleinBreite, kleinHoehe, intern, typ, wahl);
             ziele = {
                 // Die feine Deckkraft in voller Größe: dieses Bild und das vorige
                 deck: [zielAnlegen(gl, breite, hoehe, intern, typ), zielAnlegen(gl, breite, hoehe, intern, typ)],
                 lese: zielAnlegen(gl, breite, hoehe, gl.RGBA8, gl.UNSIGNED_BYTE),
-                // Ab hier im Viertel der Auflösung: das Kamerabild samt Deckkraft des Modells
-                // (dieses Bild und das vorige), die Rechnung des geführten Filters
-                kleinbild: [klein(), klein()],
+                // Ab hier im Viertel der Auflösung: das Kamerabild samt Deckkraft des Modells, was
+                // sich daran bewegt hat, der gemerkte Umriss (jetzt und vorher), die Rechnung des
+                // geführten Filters
+                kleinbild: klein(),
+                bewegung: zielAnlegen(gl, kleinBreite, kleinHoehe, intern, typ, { filter: gl.LINEAR_MIPMAP_LINEAR }),
+                naehe: klein(),
+                gedaechtnis: [klein({ anzahl: 2 }), klein({ anzahl: 2 })],
                 momente: gleitkomma ? zielAnlegen(gl, kleinBreite, kleinHoehe, volleGenauigkeit ? gl.RGBA32F : intern, volleGenauigkeit ? gl.FLOAT : typ, { anzahl: 4, filter: gl.NEAREST }) : [],
                 gerade: klein(),
                 umgebung: klein(),
@@ -415,7 +488,7 @@ export function createRefinement(gl) {
                 weich: klein(),
                 zeile: klein(),
             };
-            hatVorher = false;
+            bilder = 0;
         },
         // Das neue Kamerabild: VideoFrame, Video-Element oder Zeichenblatt. Muss vor verfeinern stehen
         bild(quelle) {
@@ -461,41 +534,66 @@ export function createRefinement(gl) {
             gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, alphaBreite, alphaHoehe, gl.RED, gl.UNSIGNED_BYTE, alphaPuffer);
         },
         // Macht aus grober Deckkraft und Kamerabild die feine Deckkraft.
-        //   umkreis:  halbe Fensterbreite des geführten Filters (Pixel an einem 1280 breiten Bild)
-        //   ruhe:     Dämpfung, wo das Bild fast einfarbig ist (gegen Rauschen)
-        //   kante:    Anteil des geführten Filters am Rand (0: nur das Modell)
-        //   zeit:     Anteil vom letzten Bild, wo sich das Kamerabild nicht ändert (0: aus)
-        verfeinern({ umkreis = 16, ruhe = 0.0015, kante = 1, zeit = 0.8 } = {}) {
-            const { deck, kleinbild, momente, gerade, umgebung, zeile } = ziele;
+        //   umkreis:    halbe Fensterbreite des geführten Filters (Pixel an einem 1280 breiten Bild)
+        //   ruhe:       Dämpfung, wo das Bild fast einfarbig ist (gegen Rauschen)
+        //   kante:      Anteil des geführten Filters (0: nur das Modell)
+        //   halten:     wie fest der gemerkte Umriss gilt, solange sich nichts bewegt (0 bis 1)
+        //   reaktion:   ab dieser Farbänderung gilt eine Stelle als bewegt
+        //   rauschen:   wie stark das mittlere Rauschen des Bilds diese Schwelle anhebt
+        //   band:       [von, bis]: ab welchem Anteil Person in der Umgebung die genaue Kante gilt
+        //   schutz:     wie stark mitten in der Person das Löschen gebremst wird (0 bis 1)
+        //   zugabe:     Rand um die Person in Pixeln an einem 1280 breiten Bild (negativ: knapper)
+        //   weichheit:  0,5 lässt die Kante weich, kleinere Werte machen sie hart
+        verfeinern({ umkreis = 16, ruhe = 0.0015, kante = 1, halten = 0.95, reaktion = 0.01, rauschen = 0.5, band = [0.15, 0.4], schutz = 0.85, zugabe = 0, weichheit = 0.4 } = {}) {
+            const { deck, kleinbild, bewegung, naehe, gedaechtnis, momente, gerade, umgebung, zeile } = ziele;
+            const massstab = Math.max(breite, hoehe) / 1280 / 4;
             const modell = { u_alpha: alphaTextur, u_bereich: alphaBereich, u_bogen: alphaBogen };
             const naechster = 1 - deckIndex;
+            const vorher = gedaechtnis[deckIndex].textur;
+            const jetzt = gedaechtnis[naechster];
             einstellungen(KLEINBILD, { u_bild: bild, u_schritt: [1 / breite, 1 / hoehe], ...modell });
-            zeichnen(kleinbild[naechster]);
+            zeichnen(kleinbild);
+            // Was hat sich bewegt, hier und in der Nähe?
+            einstellungen(BEWEGUNG, { u_klein: kleinbild.textur, u_gedaechtnis: vorher });
+            zeichnen(bewegung);
+            gl.bindTexture(gl.TEXTURE_2D, bewegung.textur);
+            gl.generateMipmap(gl.TEXTURE_2D);
+            const aenderung = { u_bewegung: bewegung.textur, u_reaktion: reaktion, u_rauschen: rauschen };
+            einstellungen(NAEHE, { u_gedaechtnis: vorher, ...aenderung });
+            zeichnen(naehe);
+            kasten(naehe.textur, zeile, naehe, 20 * massstab);
+            // Den gemerkten Umriss nachführen; die ersten Bilder werden gemittelt
+            einstellungen(GEDAECHTNIS, { u_klein: kleinbild.textur, u_gedaechtnis: vorher, u_naehe: naehe.textur, u_ruhetempo: Math.max(0.01, 1 - halten), u_schutz: schutz, u_mindestens: 1 / (bilder + 1), ...aenderung });
+            zeichnen(jetzt);
+            // Die genaue Kante aus dem gemerkten Bild: darin ist das Rauschen schon gemittelt
             const anteil = gleitkomma ? kante : 0;
+            const r = Math.max(1, Math.round(umkreis * massstab));
             if (anteil > 0) {
-                const r = Math.max(1, Math.round((umkreis * Math.max(breite, hoehe)) / 1280 / 4));
-                einstellungen(MOMENTE, { u_quelle: kleinbild[naechster].textur, u_radius: GANZ(r) });
+                einstellungen(MOMENTE, { u_quelle: jetzt.textur, u_radius: GANZ(r) });
                 zeichnen(momente);
                 const [mittel, gemischt, quadrat, rest] = momente.texturen;
                 einstellungen(GERADE, { u_mittel: mittel, u_gemischt: gemischt, u_quadrat: quadrat, u_rest: rest, u_radius: GANZ(r), u_ruhe: volleGenauigkeit ? ruhe : Math.max(ruhe, 0.003) });
                 zeichnen(gerade);
                 kasten(gerade.textur, zeile, gerade, r);
-                kasten(kleinbild[naechster].textur, zeile, umgebung, r);
             }
+            // Ein Rand, breiter als das Fenster, braucht ein breiteres Fenster
+            const weite = Math.max(r, Math.ceil(Math.abs(zugabe) * 1.25 * massstab));
+            kasten(jetzt.textur, zeile, umgebung, weite);
             einstellungen(DECKKRAFT, {
                 u_bild: bild,
                 u_gerade: gerade.textur,
                 u_umgebung: umgebung.textur,
-                u_klein: kleinbild[naechster].textur,
-                u_kleinVorher: kleinbild[deckIndex].textur,
+                u_tempo: jetzt.texturen[1],
                 u_vorher: deck[deckIndex].textur,
                 u_kante: anteil,
-                u_zeit: hatVorher ? zeit : 0,
+                u_zugabe: (zugabe * massstab) / (2 * weite + 1),
+                u_weichheit: weichheit,
+                u_band: band,
                 ...modell,
             });
             zeichnen(deck[naechster]);
             deckIndex = naechster;
-            hatVorher = true;
+            bilder += 1;
         },
         // Setzt die feine Deckkraft vor einen Hintergrund und zeichnet auf die Zeichenfläche:
         // { weich: Radius in Pixeln eines 720-Zeilen-Bilds } für den Weichzeichner,
@@ -576,7 +674,7 @@ export function createRefinement(gl) {
             for (const { programm: p } of programme.values()) gl.deleteProgram(p);
             programme.clear();
             gl.deleteVertexArray(feld);
-            hatVorher = false;
+            bilder = 0;
         },
     };
 }

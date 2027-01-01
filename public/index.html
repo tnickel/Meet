@@ -181,6 +181,24 @@
             <div class="hintergrund-grid" id="hintergrund-grid" role="radiogroup" aria-label="Hintergrund"></div>
             <p class="dialog-hinweis" id="hintergrund-status" role="status" hidden></p>
             <p class="message" id="hintergrund-message" role="alert" hidden></p>
+            <!-- Feineinstellung der Erkennung, zum Ausprobieren. Die Regler baut app.js aus
+                 TUNING in background.js -->
+            <details class="feineinstellung" id="hintergrund-fein">
+                <summary>Feineinstellung</summary>
+                <div class="feineinstellung-bild">
+                    <video id="hintergrund-bild" autoplay playsinline muted></video>
+                    <p class="feineinstellung-stand" id="hintergrund-stand"></p>
+                </div>
+                <label class="field">
+                    <span class="field-label">Erkennung</span>
+                    <select class="input" id="hintergrund-stufe"></select>
+                </label>
+                <div id="hintergrund-regler"></div>
+                <div class="dialog-actions">
+                    <button class="btn btn-secondary btn-small" type="button" id="hintergrund-werte">Werte kopieren</button>
+                    <button class="btn btn-secondary btn-small" type="button" id="hintergrund-vorgabe">Zurücksetzen</button>
+                </div>
+            </details>
             <!-- Die Dateiauswahl öffnet die Kachel „Eigenes Bild" -->
             <input type="file" id="hintergrund-datei" accept="image/*" hidden>
         </dialog>

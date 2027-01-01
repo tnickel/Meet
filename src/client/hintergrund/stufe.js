@@ -61,6 +61,59 @@ export function modnetGroesse(breite, hoehe, stufe) {
     return quer ? [langeSeite, kurzeSeite] : [kurzeSeite, langeSeite];
 }
 
+// Übersetzt die Regler der Feineinstellung (TUNING in background.js) in die Werte der
+// Nachbearbeitung (verfeinern in verfeinerung.js). bogen: die Schwellen des Motors, darunter
+// sicher Hintergrund, darüber sicher Person
+export function reglerWerte({ halten, bewegung, person, rand, kante }, bogen = [0, 1]) {
+    // „Im Zweifel zur Person": -1 bis 1, in der Mitte gelten die Schwellen des Motors
+    const zurPerson = person / 50 - 1;
+    const von = zurPerson > 0 ? bogen[0] * (1 - 0.6 * zurPerson) : bogen[0] - 0.3 * zurPerson;
+    const bis = zurPerson > 0 ? bogen[1] - 0.55 * zurPerson * (bogen[1] - bogen[0]) : Math.min(1, bogen[1] - 0.3 * zurPerson);
+    return {
+        bogen: [von, Math.max(von + 0.1, bis)],
+        halten: halten / 100,
+        // 0: erst ab 10 von 255 Farbstufen, 50: ab 2,5, 100: ab 0,6
+        reaktion: 0.04 * 0.25 ** (bewegung / 50),
+        schutz: zurPerson > 0 ? 0.85 + 0.15 * zurPerson : 0.85 * (1 + zurPerson),
+        zugabe: rand,
+        weichheit: Math.max(0.04, kante / 200),
+    };
+}
+
+// Überbrückt Aussetzer: Ein Mensch verschwindet nicht von einem Bild zum nächsten. Fällt die
+// erkannte Fläche plötzlich unter den Anteil der vorigen, irrt sich das Modell; dann gilt dessen
+// letztes gutes Ergebnis weiter, höchstens für so viele Bilder. Wer wirklich geht, ist danach weg
+export function createUeberbrueckung({ anteil = 0.5 } = {}) {
+    let gutes = null;
+    let flaeche = 0;
+    let ausgesetzt = 0;
+    return {
+        // roh: { werte, breite, hoehe, bereich, … } vom Motor. Liefert, was gelten soll
+        pruefe(roh, hoechstens = 20) {
+            let summe = 0;
+            // Jeder dritte Wert genügt für eine Fläche
+            for (let i = 0; i < roh.werte.length; i += 3) summe += roh.werte[i];
+            const [, , b, h] = roh.bereich ?? [0, 0, 1, 1];
+            const jetzt = (summe / Math.max(1, Math.ceil(roh.werte.length / 3))) * b * h;
+            if (gutes && jetzt < anteil * flaeche && ausgesetzt < hoechstens) {
+                ausgesetzt += 1;
+                return { ...gutes, dauerMs: roh.dauerMs };
+            }
+            gutes = roh;
+            flaeche = jetzt;
+            ausgesetzt = 0;
+            return roh;
+        },
+        get ausgesetzt() {
+            return ausgesetzt;
+        },
+        neu() {
+            gutes = null;
+            ausgesetzt = 0;
+        },
+    };
+}
+
 // Misst die Zeit des Erkennens je Bild und rät, ob zurückgeschaltet werden soll. Die ersten
 // Bilder zählen nicht (beim ersten Rechennen übersetzt die Karte erst ihre Programme).
 //   schwelleMs:  ab dieser mittleren Zeit gilt die Stufe als zu langsam

@@ -240,6 +240,37 @@ export async function run({ env, t, check }) {
     check('Weichzeichner: das Bild läuft weiter', weichBild?.videoWidth > 0 && weichBild.frames > 0, JSON.stringify(weichBild));
     check('Weichzeichner: die Wahl ändert nur das eigene Bild, nicht das der anderen', (await picture(a, 'Ben'))?.backgroundSharpness > 2, JSON.stringify(await picture(a, 'Ben')));
 
+    // ─── Feineinstellung ───
+    await a.click('#hintergrund-fein summary');
+    const fein = () =>
+        a
+            .evaluate(
+                `JSON.stringify({ stand: document.getElementById('hintergrund-stand').textContent, breite: document.getElementById('hintergrund-bild').videoWidth, regler: document.querySelectorAll('#hintergrund-regler input').length, rand: document.getElementById('regler-rand').value, gemerkt: JSON.parse(localStorage.getItem('meet:hintergrund-regler') ?? 'null'), fehler: window.__meetHintergrund.fehler, bilder: window.__meetHintergrund.bilder })`,
+            )
+            .then((text) => JSON.parse(text));
+    await a.waitFor(`/Bilder je Sekunde/.test(document.getElementById('hintergrund-stand').textContent) && document.getElementById('hintergrund-bild').videoWidth > 0`, { label: 'Feineinstellung zeigt das eigene Bild und die Leistung' });
+    const offen = await fein();
+    check('Feineinstellung: zeigt das eigene Bild, sechs Regler und was gerade rechnet', offen.breite > 0 && offen.regler === 6 && offen.stand.startsWith(HINTERGRUND_STUFE === 'modnet' ? 'Es rechnet: Stark' : 'Es rechnet: Klein'), JSON.stringify(offen));
+    await a.evaluate(`(() => { const regler = document.getElementById('regler-rand'); regler.value = 40; regler.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(1000);
+    const gestellt = await fein();
+    check('Feineinstellung: ein Regler wird gemerkt, die Erkennung rechnet ohne Fehler weiter', gestellt.gemerkt?.rand === 40 && gestellt.bilder > offen.bilder && gestellt.fehler === offen.fehler, JSON.stringify(gestellt));
+    if (process.env.MEET_BILD) await a.screenshot(process.env.MEET_BILD);
+    await a.evaluate(`localStorage.removeItem('meet:hintergrund-regler'); document.getElementById('regler-rand').value = 0; document.getElementById('regler-rand').dispatchEvent(new Event('input', { bubbles: true }))`);
+    // Umschalten im laufenden Bild. Ohne Grafikkarte rechnet die feine Stufe Sekunden je Bild;
+    // hier zählt nur, dass sie rechnet
+    const stufeWaehlen = (wert) => a.evaluate(`(() => { const wahl = document.getElementById('hintergrund-stufe'); wahl.value = '${wert}'; wahl.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await stufeWaehlen('mediapipe-fein');
+    await a.waitFor(`window.__meetHintergrund.stufe === 'mediapipe-fein'`, { label: 'feine Stufe geladen', timeout: 90_000 });
+    const vorher = await erkennung(a);
+    await a.waitFor(`window.__meetHintergrund.bilder > ${vorher.bilder + 1}`, { label: 'feine Stufe rechnet', timeout: 60_000 });
+    const umgeschaltet = await erkennung(a);
+    check('Feineinstellung: die Stufe „Fein" lässt sich im laufenden Bild wählen und rechnet ohne Fehler', umgeschaltet.stufe === 'mediapipe-fein' && umgeschaltet.fehler === vorher.fehler, JSON.stringify(umgeschaltet));
+    await stufeWaehlen(HINTERGRUND_STUFE);
+    await a.waitFor(`window.__meetHintergrund.stufe === '${STUFE_NAME}' && document.getElementById('hintergrund-status').hidden`, { label: 'festgelegte Stufe wieder geladen', timeout: 90_000 });
+    // Zugeklappt passt das Fenster wieder ganz ins Bild; es bleibt offen
+    await a.evaluate(`document.getElementById('hintergrund-fein').open = false`);
+
     await choose(a, 'Ozean');
     await settled(a, 'Ozean');
     check('Hintergrundbild: eingerichtet, die Schaltfläche zeigt es als aktiv', (await backgroundPressed(a)) === 'true' && (await chosen(a, 'Ozean')) === 'true');

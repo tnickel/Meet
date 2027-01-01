@@ -9,13 +9,19 @@ import {
     OFF,
     OWN_IMAGE_ID,
     OWN_IMAGE_KEY,
+    STAGE_KEY,
     STORAGE_KEY,
+    TUNING,
+    TUNING_KEY,
     createBackgroundManager,
     parseCatalog,
     parseChoice,
+    parseTuning,
     processorOptions,
     readChoice,
     readOwnImage,
+    readStage,
+    readTuning,
     writeChoice,
     writeOwnImage,
 } from '../src/client/background.js';
@@ -67,6 +73,14 @@ function createModule() {
                 fails: false,
                 async switchTo(next) {
                     this.switches.push(next);
+                },
+                tunings: [],
+                tune(next) {
+                    this.tunings.push(next);
+                },
+                reloads: 0,
+                async reloadStage() {
+                    this.reloads += 1;
                 },
             };
             created.push(processor);
@@ -174,6 +188,51 @@ describe('Auswahl des Hintergrunds', () => {
         });
         assert.equal(processorOptions({ typ: 'bild', id: 'studio' }, null), null);
         assert.equal(processorOptions(OFF, null), null);
+    });
+});
+
+describe('Feineinstellung', () => {
+    const presets = Object.fromEntries(TUNING.map(({ id, value }) => [id, value]));
+
+    it('verwirft Unsinn und hält die Grenzen ein', () => {
+        for (const value of [null, undefined, 'kein json', '[]', 42, {}]) assert.deepEqual(parseTuning(value), presets);
+        const tuning = parseTuning({ halten: 500, rand: -99, person: 'viel', kante: NaN, fremd: 1 });
+        assert.equal(tuning.halten, 100);
+        assert.equal(tuning.rand, -10);
+        assert.equal(tuning.person, presets.person);
+        assert.equal(tuning.kante, presets.kante);
+        assert.equal('fremd' in tuning, false);
+    });
+
+    it('jede Vorgabe liegt zwischen ihren Grenzen', () => {
+        for (const { id, min, max, value } of TUNING) assert.ok(min <= value && value <= max, id);
+    });
+
+    it('gilt für eine neue Erkennung, sofort für die laufende, und wird gemerkt', async () => {
+        const { manager, module, storage } = createSetup();
+        manager.setTuning({ ...manager.tuning, rand: 12 });
+        await manager.select(BLUR);
+        const [processor] = module.created;
+        assert.equal(processor.tunings.at(-1).rand, 12);
+        manager.setTuning({ ...manager.tuning, rand: 20 });
+        assert.equal(processor.tunings.at(-1).rand, 20);
+        assert.equal(readTuning(storage).rand, 20);
+        assert.ok(storage.values.has(TUNING_KEY));
+        manager.setTuning(null);
+        assert.deepEqual(manager.tuning, presets);
+    });
+
+    it('die Stufe wird gemerkt und neu geladen, Unbekanntes gilt als automatisch', async () => {
+        const { manager, module, storage } = createSetup();
+        assert.equal(manager.stage, '');
+        await manager.select(BLUR);
+        assert.equal(await manager.setStage('mediapipe-fein'), true);
+        assert.equal(storage.getItem(STAGE_KEY), 'mediapipe-fein');
+        assert.equal(module.created[0].reloads, 1);
+        await manager.setStage('unsinn');
+        assert.equal(readStage(storage), '');
+        storage.setItem(STAGE_KEY, 'auto');
+        assert.equal(readStage(storage), '');
     });
 });
 

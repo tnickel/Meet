@@ -7,7 +7,7 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
 mit 343 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 317
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 320
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
@@ -140,7 +140,7 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 
 ```
 npm test            # 343 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (317 Prüfungen), rund 9 Minuten
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (320 Prüfungen), rund 9 Minuten
 npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
@@ -521,29 +521,64 @@ bevor er etwas Großes lädt (ein Kurztest der Grafikkarte, wenige Millisekunden
 
 Die beiden Stufen von MediaPipe rechnen nur mit 256 × 256 Pixeln. Seit 0.6.0 bekommen sie
 darum den Ausschnitt um die Person statt des ganzen Bilds; alle 20 Bilder prüft ein Blick auf
-das ganze Bild, ob jemand dazugekommen ist. Kleine Flecken weitab der Person werden entfernt.
+das ganze Bild, ob jemand dazugekommen ist. Die feine Stufe rechnet zusätzlich das kleine
+Modell und mittelt beide, denn sie irren sich selten an derselben Stelle.
+
+**Gegen das Flimmern** (seit 0.6.0) geht die Erkennung davon aus, dass die Person ungefähr
+sitzen bleibt:
+
+- Sie merkt sich den Umriss und das Kamerabild, zu dem er gehört. Wo sich das Bild nicht
+  ändert, gilt der gemerkte Umriss, auch wenn das Modell schwankt. Wo sich etwas bewegt, wird er
+  sofort nachgeführt.
+- Mitten in der Person wird langsamer gelöscht als ergänzt: lieber kurz ein Stück Raum als ein
+  Loch im Körper.
+- Bricht die erkannte Fläche von einem Bild zum nächsten auf weniger als die Hälfte ein, ist das
+  ein Aussetzer des Modells. Dann gilt bis zu 20 Bilder lang das letzte gute Ergebnis. **Folge:**
+  Wer schnell aus dem Bild geht, hinterlässt für bis zu zwei Drittel einer Sekunde seinen
+  Umriss, darin ist der echte Raum zu sehen.
 
 Den Feinschliff teilen sich alle Stufen: Die Kante wird aus den Farben des Kamerabilds
-nachgezogen (nur MediaPipe; MODNet liefert sie schon genauer), das Flackern wird gemittelt,
-wo sich das Bild nicht ändert, und der alte Hintergrund wird aus den Randpixeln
-herausgerechnet (kein heller Saum). Er rechnet seit 0.6.0 überwiegend im Viertel der Auflösung
-und braucht rund ein Viertel der früheren Zeit. Wird der Motor im Lauf zu langsam, schaltet
+nachgezogen (nur MediaPipe; MODNet liefert sie schon genauer), und der alte Hintergrund wird aus
+den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor im Lauf zu langsam, schaltet
 die Erkennung von selbst eine Stufe tiefer.
 
-Gemessen am 01.01.2027 ohne Grafikkarte, an 1280 × 720. Die Zahl ist der mittlere Fehler der
-Deckkraft in Prozent (kleiner ist besser). Die ersten zwei Zeilen sind nachgestellte Szenen
-mit bekannter Lösung, die Fotos sind mit MODNet verglichen:
+#### Feineinstellung
 
-| Aufnahme | früher (klein) | klein | fein | stark, früher | stark |
-|---|---|---|---|---|---|
-| Person bewegt sich, helles Büro | 1,66 | 0,65 | 0,85 | 1,30 | 0,44 |
-| Person bewegt sich, dunkler Raum | 1,44 | 0,60 | 0,68 | 1,37 | 0,48 |
-| Foto 1, unruhiger Grund | 2,90 | 2,33 | 0,48 | – | – |
-| Foto 2, unruhiger Grund | 1,25 | 0,73 | 0,52 | – | – |
-| Foto 3, zwei Personen | 3,21 | 2,72 | 3,17 | – | – |
+Unter den Kacheln klappt „Feineinstellung" auf: das eigene Bild, wie es die anderen sehen, was
+gerade rechnet, und diese Regler. Sie wirken sofort und bleiben in diesem Browser gespeichert
+(später sollen sie in die Verwaltung):
 
-Beim Foto mit zwei Personen hilft das feine Modell nicht: Ein weißes Hemd vor weißer Wand
-gilt ihm zum Teil als Hintergrund.
+| Regler | Vorgabe | Wirkung |
+|---|---|---|
+| **Erkennung** | Automatisch | legt die Stufe fest. Eine von Hand gewählte schaltet nicht von selbst zurück |
+| **Umriss festhalten** | 95 % | höher: weniger Flimmern; niedriger: der Umriss folgt schneller. Bei 0 % werden auch Aussetzer nicht überbrückt |
+| **Auf Bewegung reagieren** | 50 % | höher: schon kleine Bewegungen führen den Umriss nach |
+| **Im Zweifel zur Person** | 60 % | höher: von der Person fehlt nichts, dafür ist eher ein Stück Raum zu sehen |
+| **Ballon um die Person** | 0 px | so viel Rand bleibt rund um die Person stehen (−10 bis 60) |
+| **Weiche Kante** | 80 % | niedriger: harte Kante |
+| **Stärke des Weichzeichners** | 12 | nur für „Weichzeichner" |
+
+„Werte kopieren" legt die Einstellung samt Stufe und Rechenzeit in die Zwischenablage,
+„Zurücksetzen" stellt die Vorgaben wieder her.
+
+#### Gemessen
+
+Am 01.01.2027 ohne Grafikkarte, an vier nachgestellten Webcam-Szenen (1280 × 720, je 72 Bilder:
+sitzen, hinüberlehnen, sitzen; Rauschen, schwankende Helligkeit, zwei davon dunkel). **Fehlt** und
+**zu viel** sind Anteile der Personenfläche, **Flimmern** ist die Fläche, die von Bild zu Bild
+sichtbar springt, in Promille der Personenfläche. Alles im Sitzen:
+
+| Stufe | fehlt vorher | fehlt jetzt | zu viel vorher | zu viel jetzt | Flimmern vorher | Flimmern jetzt |
+|---|---|---|---|---|---|---|
+| Klein | 2,6 % | 0,6 % | 1,6 % | 0,8 % | 0,44 | 0,15 |
+| Klein, mit Aussetzern des Modells | 16,7 % | 0,6 % | 1,4 % | 1,4 % | 14,7 | 0,14 |
+| Fein | – | 0,8 % | – | 1,1 % | – | 0,12 |
+| Stark | 1,9 % | 0,5 % | 0,5 % | 0,7 % | 0,43 | 0,16 |
+
+„Mit Aussetzern" heißt: In acht Bildern am Stück liefert das Modell nur ein Fünftel der Deckkraft.
+In diesen Szenen ist „Fein" nicht besser als „Klein"; an zwei von drei Fotos mit unruhigem
+Hintergrund war es genauer. Was auf einem bestimmten Rechner besser aussieht, zeigt der Vergleich
+über „Erkennung".
 
 - Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (klein rund 10,7 MB, fein
   rund 26 MB, stark rund 48,9 MB). Das dauert je nach Verbindung einige Sekunden. Danach muss
@@ -565,11 +600,8 @@ gilt ihm zum Teil als Hintergrund.
 **Fehlersuche:** Was die Erkennung gerade macht, steht im Browser unter
 `window.__meetHintergrund` (in der Konsole der Entwicklerwerkzeuge eingeben): `stufe`,
 `modellMs` und `bildMs` (Zeit je Bild), `kurztest` (Ergebnis der Messung der Grafikkarte).
-Die Stufe lässt sich für eine Seite festlegen, in derselben Konsole:
-`localStorage.setItem('meet:hintergrund-stufe', 'modnet')` (oder `'mediapipe'`), danach die
-Seite neu laden. `localStorage.removeItem('meet:hintergrund-stufe')` stellt das Wählen
-nach Messung wieder her. Auch `'mediapipe-fein'` geht. Eine erzwungene
-Stufe schaltet zur Laufzeit nicht zurück.
+`ausgesetzt` zählt die Bilder, in denen ein Aussetzer überbrückt wurde. Die Stufe lässt sich
+unter [Feineinstellung](#feineinstellung) festlegen.
 
 ### Was bei Störungen passiert
 
@@ -585,7 +617,7 @@ Stufe schaltet zur Laufzeit nicht zurück.
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
 | Die Erkennung versagt mitten im Meeting (etwa die Grafikkarte fällt aus) | Sie lässt das Kamerabild **nicht** unverändert durch: Die anderen sehen das letzte Bild weiter statt deinem Raum. Sie versucht es nach drei Bildern eine Stufe tiefer, und nach einer halben Sekunde sagt dir ein Hinweisband: „Der Hintergrund funktioniert gerade nicht". Dann unter „Hintergrund" etwas anderes oder „Ohne" wählen. Rechnet sie wieder von selbst, verschwindet der Hinweis |
-| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Die Seite rechnet vermutlich mit der kleinen Stufe (siehe [Hintergrund](#hintergrund)): `window.__meetHintergrund` in der Konsole sagt, welche. Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
+| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Unter „Hintergrund" → „Feineinstellung" steht, welche Stufe rechnet; dort helfen die Regler (siehe [Feineinstellung](#feineinstellung)). Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
 | Vollbild des geteilten Bilds verweigert der Browser | kurzer Hinweis „Vollbild ist hier nicht möglich", verschwindet nach fünf Sekunden von selbst |
 | Die Verwaltung verlängert das Meeting, während du drin sitzt | die Restzeit in der Kopfzeile springt auf das neue Ende. Du musst nichts tun |
 

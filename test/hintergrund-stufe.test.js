@@ -3,9 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { AUTO, KURZTEST_GRENZE, STUFEN, createAnpassung, istEchteGrafikkarte, modnetGroesse, parseWunsch, waehleStufe } from '../src/client/hintergrund/stufe.js';
+import { AUTO, KURZTEST_GRENZE, STUFEN, createAnpassung, createUeberbrueckung, istEchteGrafikkarte, modnetGroesse, parseWunsch, reglerWerte, waehleStufe } from '../src/client/hintergrund/stufe.js';
 import { nachTensor } from '../src/client/hintergrund/modnet.js';
-import { GANZES_BILD, naechsterAusschnitt, personenKasten, saeubern } from '../src/client/hintergrund/mediapipe.js';
+import { GANZES_BILD, istZuGross, naechsterAusschnitt, personenKasten, saeubern } from '../src/client/hintergrund/mediapipe.js';
+import { parseTuning } from '../src/client/background.js';
 import { rootDir } from '../server/config.js';
 import { startTestServer } from './helpers.js';
 
@@ -208,6 +209,74 @@ describe('Eingabe für MODNet', () => {
     });
 });
 
+describe('Aussetzer überbrücken', () => {
+    const roh = (wert, bereich) => ({ werte: new Float32Array(300).fill(wert), breite: 20, hoehe: 15, bereich, dauerMs: 7 });
+
+    it('bricht die Fläche plötzlich ein, gilt das letzte gute Ergebnis, mit der neuen Zeit', () => {
+        const bruecke = createUeberbrueckung();
+        const gutes = roh(0.8);
+        assert.equal(bruecke.pruefe(gutes), gutes);
+        const ersatz = bruecke.pruefe({ ...roh(0.1), dauerMs: 9 });
+        assert.equal(ersatz.werte, gutes.werte);
+        assert.equal(ersatz.dauerMs, 9);
+        assert.equal(bruecke.ausgesetzt, 1);
+    });
+
+    it('wer wirklich gegangen ist, verschwindet nach der erlaubten Zahl von Bildern', () => {
+        const bruecke = createUeberbrueckung();
+        bruecke.pruefe(roh(0.8));
+        const leer = roh(0);
+        for (let i = 0; i < 5; i += 1) assert.notEqual(bruecke.pruefe(leer, 5), leer);
+        assert.equal(bruecke.pruefe(leer, 5), leer);
+        assert.equal(bruecke.pruefe(leer, 5), leer, 'und bleibt weg');
+    });
+
+    it('kleine Änderungen und 0 erlaubte Bilder gehen durch', () => {
+        const bruecke = createUeberbrueckung();
+        bruecke.pruefe(roh(0.8));
+        const kleiner = roh(0.5);
+        assert.equal(bruecke.pruefe(kleiner), kleiner);
+        const leer = roh(0);
+        assert.equal(bruecke.pruefe(leer, 0), leer);
+    });
+
+    it('ein neuer Ausschnitt ist kein Aussetzer: gezählt wird die Fläche im ganzen Bild', () => {
+        const bruecke = createUeberbrueckung();
+        bruecke.pruefe(roh(0.8, [0, 0, 0.5, 0.5]));
+        const weit = roh(0.2, [0, 0, 1, 1]);
+        assert.equal(bruecke.pruefe(weit), weit);
+    });
+});
+
+describe('Regler der Feineinstellung', () => {
+    const werte = (regler, bogen = [0.1, 0.65]) => reglerWerte(parseTuning(regler), bogen);
+
+    it('in der Mitte gelten die Schwellen des Motors', () => {
+        assert.deepEqual(werte({ person: 50 }).bogen, [0.1, 0.65]);
+        assert.deepEqual(werte({ person: 50 }, undefined).bogen, [0.1, 0.65]);
+    });
+
+    it('„Im Zweifel zur Person" senkt die Schwellen, das Gegenteil hebt sie, immer geordnet', () => {
+        for (const bogen of [[0, 1], [0.1, 0.65], [0.1, 0.9]]) {
+            let zuvor = [Infinity, Infinity];
+            for (let person = 0; person <= 100; person += 10) {
+                const { bogen: [von, bis], schutz } = werte({ person }, bogen);
+                assert.ok(von >= 0 && bis <= 1 && bis - von >= 0.099, `${person}: ${von} bis ${bis}`);
+                assert.ok(von <= zuvor[0] && bis <= zuvor[1] + 1e-9, `${person} steigt nicht`);
+                assert.ok(schutz >= 0 && schutz <= 1);
+                zuvor = [von, bis];
+            }
+        }
+    });
+
+    it('mehr „Auf Bewegung reagieren" heißt: schon kleinere Änderungen zählen', () => {
+        assert.ok(werte({ bewegung: 100 }).reaktion < werte({ bewegung: 50 }).reaktion);
+        assert.ok(Math.abs(werte({ bewegung: 50 }).reaktion - 0.01) < 1e-9);
+        assert.equal(werte({ rand: -5 }).zugabe, -5);
+        assert.ok(werte({ kante: 0 }).weichheit > 0, 'nie null: sonst teilte die Grafikkarte durch null');
+    });
+});
+
 describe('Ausschnitt um die Person (MediaPipe)', () => {
     // Ein Feld aus Nullen mit Rechtecken [x, y, Breite, Höhe] voller Person
     const feld = (breite, hoehe, ...rechtecke) => {
@@ -234,20 +303,23 @@ describe('Ausschnitt um die Person (MediaPipe)', () => {
         assert.equal(personenKasten(feld(10, 10), 10, 10), null);
     });
 
-    it('zieht sich langsam um die Person zusammen und bleibt dann ruhig', () => {
-        const kasten = [0.4, 0.2, 0.7, 1];
-        let ausschnitt = [...GANZES_BILD];
-        const erster = naechsterAusschnitt(ausschnitt, kasten);
-        assert.ok(erster[0] > 0 && erster[0] < 0.05, 'nicht mit einem Sprung');
-        for (let i = 0; i < 100; i += 1) ausschnitt = naechsterAusschnitt(ausschnitt, kasten);
-        const [x, y, b, h] = ausschnitt;
-        assert.ok(x < 0.4 && x > 0.3 && y < 0.2 && x + b > 0.7 && x + b < 0.8, String(ausschnitt));
+    it('legt sich beim ersten Mal gleich um die Person, mit Luft ringsum', () => {
+        const kasten = [0.4, 0.2, 0.6, 1];
+        assert.ok(istZuGross(GANZES_BILD, kasten));
+        const [x, y, b, h] = naechsterAusschnitt(GANZES_BILD, kasten, { zuGross: true });
+        assert.ok(x < 0.4 && x > 0.3 && y < 0.2 && y >= 0 && x + b > 0.6 && x + b < 0.7, String([x, y, b, h]));
         assert.ok(Math.abs(y + h - 1) < 1e-6, 'unten bis zum Bildrand');
     });
 
-    it('wächst sofort, wenn die Person an den Rand stößt, und bleibt im Bild', () => {
+    it('bleibt stehen, solange die Person hineinpasst: jede Verschiebung ließe den Umriss zittern', () => {
+        const ausschnitt = naechsterAusschnitt(GANZES_BILD, [0.4, 0.2, 0.6, 1], { zuGross: true });
+        for (const kasten of [[0.41, 0.2, 0.61, 1], [0.39, 0.19, 0.59, 1], [0.4, 0.22, 0.6, 1]]) assert.equal(naechsterAusschnitt(ausschnitt, kasten), ausschnitt);
+        assert.equal(istZuGross(ausschnitt, [0.4, 0.2, 0.6, 1]), false);
+    });
+
+    it('rückt gleich nach, wenn die Person dem Rand nahe kommt, und bleibt im Bild', () => {
         const [x, y, b, h] = naechsterAusschnitt([0.3, 0.1, 0.4, 0.9], [0.3, 0.2, 0.6, 1]);
-        assert.ok(x < 0.25, `links ${x}`);
+        assert.ok(x < 0.27, `links ${x}`);
         assert.ok(x >= 0 && y >= 0 && x + b <= 1 && y + h <= 1 + 1e-9);
     });
 

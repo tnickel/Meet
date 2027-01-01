@@ -6,14 +6,15 @@
 // des Browsers schickt und sich um schwächere Browser kümmert.
 
 import { ProcessorWrapper } from '@livekit/track-processors';
-import { AUSFALL_EVENT, ERHOLT_EVENT } from '../background.js';
+import { AUSFALL_EVENT, ERHOLT_EVENT, STAGE_KEY, parseTuning } from '../background.js';
 import { createRefinement } from './verfeinerung.js';
 import { createModnet } from './modnet.js';
 import { createMediaPipe } from './mediapipe.js';
 import { messeGrafikkarte } from './kurztest.js';
-import { STUFEN, AUTO, parseWunsch, istEchteGrafikkarte, waehleStufe, modnetGroesse, createAnpassung } from './stufe.js';
+import { STUFEN, AUTO, parseWunsch, istEchteGrafikkarte, waehleStufe, modnetGroesse, reglerWerte, createAnpassung, createUeberbrueckung } from './stufe.js';
 
-export const WUNSCH_KEY = 'meet:hintergrund-stufe';
+// So viele Bilder lang wird ein Aussetzer höchstens überbrückt (bei „Umriss festhalten" 100 %)
+const UEBERBRUECKEN = 20;
 // Nach so vielen Bildern am Stück ohne Ergebnis gilt die Erkennung als ausgefallen
 const AUSFALL_NACH = 15;
 const AUS = 'aus';
@@ -23,7 +24,7 @@ const BILD = 'bild';
 // Eine erzwungene Erkennung aus dem Browser-Speicher (siehe parseWunsch), sonst 'auto'
 const leseWunsch = () => {
     try {
-        return parseWunsch(globalThis.localStorage?.getItem(WUNSCH_KEY));
+        return parseWunsch(globalThis.localStorage?.getItem(STAGE_KEY));
     } catch {
         return AUTO;
     }
@@ -70,7 +71,7 @@ function ladeBild(pfad) {
 export class HintergrundTransformer {
     constructor() {
         // Der Zustand der Erkennung, für Prüfungen und die Fehlersuche (je Bild aktualisiert)
-        this.info = { stufe: null, motor: null, wunsch: AUTO, kurztest: null, modellMs: 0, bildMs: 0, bilder: 0, fehler: 0, bild: null, gleitkomma: null };
+        this.info = { stufe: null, motor: null, wunsch: AUTO, kurztest: null, modellMs: 0, bildMs: 0, bilder: 0, fehler: 0, ausgesetzt: 0, bild: null, gleitkomma: null };
         this.canvas = undefined;
         this.gl = undefined;
         this.verfeinerung = undefined;
@@ -81,9 +82,11 @@ export class HintergrundTransformer {
         this.wechselt = false;
         this.anpassung = undefined;
         this.kante = 1;
+        // Die Werte der Regler (TUNING in background.js)
+        this.regler = parseTuning(null);
+        this.ueberbrueckung = createUeberbrueckung();
         this.fest = false;
         this.modus = AUS;
-        this.weich = 0;
         this.bild = null;
         this.bildPfad = null;
         this.hintergrundBlatt = null;
@@ -158,6 +161,7 @@ export class HintergrundTransformer {
                 const alter = this.motor;
                 this.motor = motor;
                 this.kante = stufe.kante;
+                this.ueberbrueckung.neu();
                 this.anpassung = createAnpassung({ schwelleMs: stufe.schwelleMs });
                 this.wechselt = false;
                 await alter?.schliessen().catch(() => {});
@@ -211,15 +215,17 @@ export class HintergrundTransformer {
                 this.canvas.height = hoehe;
                 this.verfeinerung.resize(breite, hoehe);
                 this.bildGroesse = [breite, hoehe];
+                this.ueberbrueckung.neu();
                 this.hintergrundNeu = true;
             }
             const anfang = performance.now();
-            const roh = await this.motor.alpha(frame);
+            const roh = this.ueberbrueckung.pruefe(await this.motor.alpha(frame), Math.round((UEBERBRUECKEN * this.regler.halten) / 100));
             if (this.zerstoert) return;
             const nachModell = performance.now();
             this.verfeinerung.bild(frame);
-            this.verfeinerung.alpha(roh.werte, roh.breite, roh.hoehe, { bereich: roh.bereich, bogen: roh.bogen });
-            this.verfeinerung.verfeinern({ kante: this.kante });
+            const { bogen, ...werte } = reglerWerte(this.regler, roh.bogen);
+            this.verfeinerung.alpha(roh.werte, roh.breite, roh.hoehe, { bereich: roh.bereich, bogen });
+            this.verfeinerung.verfeinern({ kante: this.kante, ...werte });
             if (this.modus === BILD && this.bild) {
                 const neu = this.hintergrundNeu;
                 if (neu) {
@@ -234,13 +240,14 @@ export class HintergrundTransformer {
                 }
                 this.verfeinerung.zusammensetzen({ bildQuelle: this.hintergrundBlatt, neu });
             } else {
-                this.verfeinerung.zusammensetzen({ weich: this.weich });
+                this.verfeinerung.zusammensetzen({ weich: this.regler.unschaerfe });
             }
             controller.enqueue(new VideoFrame(this.canvas, { timestamp: frame.timestamp }));
             const info = this.info;
             info.modellMs = Math.round(nachModell - anfang);
             info.bildMs = Math.round(performance.now() - anfang);
             info.bilder += 1;
+            if (this.ueberbrueckung.ausgesetzt) info.ausgesetzt += 1;
             info.bild = `${breite}x${hoehe}`;
             if (this.fehlerFolge >= AUSFALL_NACH) globalThis.dispatchEvent?.(new Event(ERHOLT_EVENT));
             this.fehlerFolge = 0;
@@ -276,7 +283,7 @@ export class HintergrundTransformer {
     // Was gerade läuft, bleibt zu sehen, bis das neue Bild geladen ist
     async update({ blurRadius, imagePath } = {}) {
         if (typeof blurRadius === 'number') {
-            this.weich = blurRadius;
+            // Wie stark, sagt der Regler (unschaerfe)
             this.modus = WEICH;
         }
         if (typeof imagePath === 'string') {
@@ -292,6 +299,11 @@ export class HintergrundTransformer {
             this.modus = BILD;
             this.hintergrundNeu = true;
         }
+    }
+
+    // Übernimmt die Werte der Regler; sie gelten ab dem nächsten Bild
+    einstellen(regler) {
+        this.regler = parseTuning(regler);
     }
 
     async restart(initOptions) {
@@ -334,5 +346,8 @@ export function createProcessor(options, name = 'meet-hintergrund') {
     // scheitert das Einrichten und die Anzeige sagt es
     transformer.vorladen = transformer.update(einstellungen(options));
     processor.switchTo = (wert) => processor.updateTransformerOptions(einstellungen(wert));
+    // Die Regler der Feineinstellung, und: die von Hand gewählte Stufe neu lesen und laden
+    processor.tune = (regler) => transformer.einstellen(regler);
+    processor.reloadStage = () => transformer.motorLaden();
     return processor;
 }
