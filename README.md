@@ -47,9 +47,10 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
   stellt der Meeting-Server von selbst auf eine kleinere Größe um
 - Hintergrund je Teilnehmer: Weichzeichner, eines von sechs Bildern oder ein eigenes, mit
   Reglern zur Feineinstellung.
-  Die Erkennung läuft im Browser, ihre Modelle kommen vom eigenen Server. Sie hat zwei
-  Stufen und misst von selbst, welche der Rechner schafft: ein genaues Modell auf der
-  Grafikkarte (MODNet, WebGPU) oder das kleine von MediaPipe auf dem Prozessor
+  Die Erkennung läuft im Browser, ihre Modelle kommen vom eigenen Server. Sie hat drei
+  Stufen, vom kleinen Modell auf dem Prozessor (Vorgabe) bis zu MODNet auf der Grafikkarte.
+  Zum Vergleichen lassen sich auch vier fertige Lösungen wählen: LiteMatte, Robust Video
+  Matting, LiveKit und Twilio
 - Begrenzte Versuche je Adresse, damit sich die Zahlen nicht raten lassen
 - Die Anmeldung der Verwaltung lässt sich nicht durchprobieren: Nach 3 falschen
   Versuchen wartet die Adresse 30 Sekunden, jeder weitere Fehler verdoppelt die
@@ -77,7 +78,7 @@ als sichere Seite, Kamera und Mikrofon lassen sich also freigeben.
 | --- | --- |
 | `npm run dev` | LiveKit-Testserver und Meet zusammen starten |
 | `npm test` | 415 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
-| `npm run test:e2e` | alles im echten Browser durchspielen, rund 330 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der kleinen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
+| `npm run test:e2e` | alles im echten Browser durchspielen, rund 340 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der kleinen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
 | `npm run test:bilder` | die acht Bilder der Anleitung neu aufnehmen |
 | `npm run hash-password` | Hash für ein neues Admin-Passwort erzeugen |
 | `npm run build` | Frontend neu bündeln, läuft vor jedem Start automatisch |
@@ -220,7 +221,7 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   shortcuts.js     Tastaturkürzel: welche Taste bewirkt was
   level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
-  hintergrund/     die Erkennung selbst (drei Stufen, Nachbearbeitung), eigenes Bündel, wird
+  hintergrund/     die Erkennung selbst (drei Stufen, Nachbearbeitung, fertige Lösungen), wird
                    erst bei Bedarf geladen
   copy.js          Link kopieren mit Bestätigung an der Schaltfläche
   chat.js, messages.js, rejoin.js, devices.js, admin-list.js, ui.js

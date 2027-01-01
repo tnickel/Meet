@@ -6,8 +6,8 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 415 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, rund 330
+mit 418 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, rund 340
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
@@ -139,8 +139,8 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 415 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (rund 330 Prüfungen), rund 9 Minuten
+npm test            # 418 Tests von Backend und Browser-Logik, wenige Sekunden
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (rund 340 Prüfungen), rund 9 Minuten
 npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
@@ -574,7 +574,7 @@ ausprobiert und festgelegt worden:
 
 | Regler | Vorgabe | Wirkung |
 |---|---|---|
-| **Erkennung** | Klein | legt die Stufe fest; „Automatisch" wählt nach Messung. Eine von Hand gewählte schaltet nicht von selbst zurück |
+| **Filter** | Klein | legt die Stufe der eigenen Erkennung fest oder wählt eine der [fertigen Lösungen](#fertige-lösungen-zum-vergleichen); „Automatisch" wählt nach Messung. Ein von Hand gewählter Filter schaltet nicht von selbst zurück |
 | **Umriss festhalten** | 95 % | höher: weniger Flimmern; niedriger: der Umriss folgt schneller. Bei 0 % werden auch Aussetzer nicht überbrückt |
 | **Auf Bewegung reagieren** | 22 % | höher: schon kleine Bewegungen führen den Umriss nach |
 | **Im Zweifel zur Person** | 70 % | höher: von der Person fehlt nichts, dafür ist eher ein Stück Raum zu sehen |
@@ -586,6 +586,43 @@ ausprobiert und festgelegt worden:
 „Zurücksetzen" stellt die Vorgaben wieder her. Stehen alle Regler auf der Vorgabe, merkt sich der
 Browser nichts: Ändern sich die Vorgaben mit einer neuen Version, gelten sie dort von selbst. Die
 Vorgaben stehen in `TUNING` und `DEFAULT_STAGE` in `src/client/background.js`.
+
+#### Fertige Lösungen zum Vergleichen
+
+Seit 0.12.0 stehen unter „Filter" neben der eigenen Erkennung vier fertige, kostenlose Lösungen
+aus dem Netz. Umschalten geht mitten im Meeting, das Bild daneben zeigt gleich, was die anderen
+sehen. Jede bringt ihr eigenes Modell und ihre eigene Glättung mit, darum sind die Regler
+grau; nur die Stärke des Weichzeichners gilt auch für sie (außer bei LiteMatte).
+
+| Filter | Was es ist | Lädt einmalig | Braucht |
+|---|---|---|---|
+| **LiteMatte** (`litematte`) | kleines, neues Modell von discipulab (2026), merkt sich die Maske des vorigen Bilds | rund 5 MB | nur den Prozessor |
+| **Robust Video Matting** (`rvm`) | Modell von ByteDance für Videos, mit Gedächtnis von Bild zu Bild | rund 37 MB | eine gute Grafikkarte mit WebGPU; ohne sie rechnet der Prozessor, und es ruckelt. In der Anzeige steht, was von beiden rechnet |
+| **LiveKit** (`livekit`) | der Filter, den LiveKit selbst anbietet: das kleine Modell von MediaPipe, auf der Grafikkarte zusammengesetzt | rund 11 MB | WebGL2 |
+| **Twilio** (`twilio`) | der Filter aus der Videotelefonie von Twilio, das kleine Modell von Google | rund 3 MB | nur den Prozessor |
+
+Alle vier rechnen im Browser, das Kamerabild geht an keinen fremden Dienst, und ihre Dateien
+kommen vom eigenen Server. Lässt sich eine nicht laden, rechnet die Stufe „Klein", und ein Hinweis
+sagt es; der Raum wird dabei nicht sichtbar. Herkunft und Lizenzen:
+`public/hintergrund/QUELLEN.md`. Robust Video Matting steht unter der GPL 3.0: Auf dem eigenen
+Server nutzen ist erlaubt; wer Meet samt dieser Modelldatei weitergibt, muss deren Bedingungen einhalten.
+
+Gemessen am 01.01.2027 ohne Grafikkarte, mit dem eigenen Messstand an vier nachgestellten Szenen
+wie unter „Gemessen" (Person sitzt; gleiche Maße, kleiner ist besser):
+
+| Filter | fehlt | zu viel | Flimmern |
+|---|---|---|---|
+| Klein, mit den Vorgaben | 0,9 % | 1,4 % | 0,10 |
+| LiteMatte | 4,0 % | 1,0 % | 1,77 |
+| Robust Video Matting (Prozessor, kleinste Größe) | 5,5 % | 0,6 % | 1,92 |
+| LiveKit | 2,4 % | 2,4 % | 0,02 |
+| Twilio | 2,3 % | 1,9 % | 0,89 |
+
+Der hohe Wert „fehlt" bei LiteMatte und Robust Video Matting stammt fast ganz aus einer Szene, in der
+eine Person einen Helm im Arm hält: Beide lassen ihn weg. Ohne diese Szene sind es 1,4 und 1,2 %,
+und LiteMatte flimmert dann gar nicht. Die Regler der eigenen Erkennung sind an diesen Szenen
+entwickelt worden, das ist für sie ein Vorteil. Die Szenen sind bewegte Fotos; wie sich die Filter mit einer echten Kamera schlagen, zeigt erst das
+Ausprobieren.
 
 #### Gemessen
 
@@ -604,7 +641,7 @@ sichtbar springt, in Promille der Personenfläche. Alles im Sitzen:
 „Mit Aussetzern" heißt: In acht Bildern am Stück liefert das Modell nur ein Fünftel der Deckkraft.
 In diesen Szenen ist „Fein" nicht besser als „Klein"; an zwei von drei Fotos mit unruhigem
 Hintergrund war es genauer. Was auf einem bestimmten Rechner besser aussieht, zeigt der Vergleich
-über „Erkennung".
+über „Filter".
 
 - Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (klein rund 10,7 MB, fein
   rund 26 MB, stark rund 48,9 MB). Das dauert je nach Verbindung einige Sekunden. Danach muss
@@ -1475,15 +1512,19 @@ Die Dateien der Erkennung liegen in `public/hintergrund/`:
 | `wasm/` (WebAssembly von MediaPipe) | klein und fein | 9,4 MB | nein, kopiert `npm run build` |
 | `modnet_fp32.onnx` | stark | 25,9 MB | ja |
 | `ort/` (ONNX Runtime Web 1.22.0, WebGPU) | stark | 22,3 MB | nein, kopiert `npm run build` |
+| `litematte/` (Modell, WebAssembly von TensorFlow.js) | LiteMatte | 4,3 MB | nein, kopiert `npm run build` |
+| `rvm_mobilenetv3_fp32.onnx` | Robust Video Matting | 15 MB | ja |
+| `twilio/` (Modell, WebAssembly) | Twilio | 4,9 MB | nein, kopiert `npm run build` |
 | `lizenzen/` | alle | – | ja (Lizenztexte) |
 
-Der Browser lädt die Dateien erst, wenn jemand einen Hintergrund wählt, und nur die der
-Stufe, mit der er rechnet. Für den Server braucht
+Der Browser lädt die Dateien erst, wenn jemand einen Hintergrund wählt, und nur die des
+Filters, mit dem er rechnet. Die Programmteile von LiteMatte und Twilio liegen dafür in eigenen
+Stücken (`public/js/hintergrund-….bundle.js`). Für den Server braucht
 das nichts Weiteres; die kopierten Dateien entstehen beim Bauen des Docker-Images. nginx
 packt seit dem 14.12.2026 auch `application/wasm` (`deploy/nginx-meet.conf`): Auf dem Server
 gilt das, sobald die geänderte Datei dort eingespielt ist.
-**Achtung:** Die Modelle `modnet_fp32.onnx` (26 MB) und `selfie_multiclass.tflite` (16 MB)
-liegen im Git. Ein neuer Klon und das
+**Achtung:** Die Modelle `modnet_fp32.onnx` (26 MB), `selfie_multiclass.tflite` (16 MB) und
+`rvm_mobilenetv3_fp32.onnx` (15 MB) liegen im Git. Ein neuer Klon und das
 Paket für den Server (`git archive`) sind entsprechend größer. Herkunft der Dateien:
 `public/hintergrund/QUELLEN.md`.
 
@@ -1508,9 +1549,9 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
   hintergrund/     die Erkennung selbst, eigenes Bündel, wird erst bei Bedarf geladen:
-                   index.js (Einstieg), transformer.js (Kette Bild für Bild, Wahl der Stufe),
+                   index.js (Einstieg, fertige Lösungen), transformer.js (Kette Bild für Bild, Wahl der Stufe),
                    stufe.js (welche Stufe dieser Rechner schafft, reine Logik), kurztest.js
-                   (misst die Grafikkarte), modnet.js (MODNet auf der Grafikkarte),
+                   (misst die Grafikkarte), modnet.js (MODNet und Robust Video Matting),
                    mediapipe.js (MediaPipe auf dem Prozessor), verfeinerung.js (Kante,
                    Zeitglättung, Entmischen, Zusammensetzen)
   copy.js          Link kopieren mit Bestätigung an der Schaltfläche (Raum und Verwaltung)
@@ -1536,6 +1577,9 @@ Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Gerä
 einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
 und Ton in unsichtbaren Chrome-Fenstern.
 
+- **Robust Video Matting (0.12.0) auf einer echten Grafikkarte.** Geprüft ist es nur auf dem
+  Prozessor und auf einer nachgebildeten Grafikkarte (gleiche Ergebnisse); wie schnell es auf
+  einer echten läuft, ist offen.
 - **Die feine Stufe (0.8.0) auf einer echten Grafikkarte.** Entwickelt und gemessen ist sie
   auf einem Rechner ohne Grafikkarte; wie schnell sie auf welcher Karte läuft, ist offen. Ist
   sie zu langsam, schaltet die Erkennung auf die kleine Stufe.

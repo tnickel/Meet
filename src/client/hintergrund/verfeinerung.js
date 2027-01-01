@@ -644,6 +644,12 @@ export function createRefinement(gl) {
             });
             zeichnen(null);
         },
+        // Zeichnet ein schon fertiges Bild (von einer fertigen Lösung) auf die Zeichenfläche
+        zeigen(quelle) {
+            this.bild(quelle);
+            einstellungen(KOPIEREN, { u_quelle: bild });
+            zeichnen(null);
+        },
         // Liest die feine Deckkraft aus (nur für Prüfungen): 0 bis 255 je Pixel, Zeile für Zeile
         alphaLesen() {
             einstellungen(KOPIEREN, { u_quelle: ziele.deck[deckIndex].textur });

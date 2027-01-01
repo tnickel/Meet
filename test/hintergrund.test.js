@@ -232,6 +232,11 @@ describe('Feineinstellung', () => {
         assert.ok(STAGES.some(({ value }) => value === DEFAULT_STAGE));
     });
 
+    it('jeder Filter nennt Namen, Größe und einen Satz dazu, keiner steht doppelt da', () => {
+        for (const { value, name, mb, hint } of STAGES) assert.ok(name && mb && hint, value);
+        assert.equal(new Set(STAGES.map(({ value }) => value)).size, STAGES.length);
+    });
+
     it('die Stufe wird gemerkt und neu geladen, ohne eigene Wahl gilt die Vorgabe', async () => {
         const { manager, module, storage } = createSetup();
         assert.equal(manager.stage, DEFAULT_STAGE);

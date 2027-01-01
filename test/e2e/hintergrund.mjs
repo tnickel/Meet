@@ -292,6 +292,34 @@ export async function run({ env, t, check }) {
     await a.waitFor(`window.__meetHintergrund.bilder > ${vorher.bilder + 1}`, { label: 'feine Stufe rechnet', timeout: 60_000 });
     const umgeschaltet = await erkennung(a);
     check('Feineinstellung: die Stufe „Fein" lässt sich im laufenden Bild wählen und rechnet ohne Fehler', umgeschaltet.stufe === 'mediapipe-fein' && umgeschaltet.fehler === vorher.fehler, JSON.stringify(umgeschaltet));
+    // ─── Fertige Lösungen ───
+    // Jede lässt sich im laufenden Bild wählen, rechnet selbst und lässt den Raum nicht durch
+    const fertige = JSON.parse(await a.evaluate(`JSON.stringify([...document.querySelectorAll('#hintergrund-stufe optgroup:last-child option')].map((option) => option.value))`));
+    check('Feineinstellung: bietet fertige Lösungen zum Vergleichen an', fertige.length >= 4, fertige.join());
+    for (const wert of fertige) {
+        await stufeWaehlen(wert);
+        await a.waitFor(`window.__meetHintergrund.stufe === '${wert}' && document.getElementById('hintergrund-status').hidden`, { label: `${wert} geladen`, timeout: 90_000 });
+        const erst = await erkennung(a);
+        await a.waitFor(`window.__meetHintergrund.bilder > ${erst.bilder + 5}`, { label: `${wert} rechnet`, timeout: 60_000 });
+        let fremd = await seenByBen();
+        for (let i = 0; i < 5 && fremd?.backgroundSharpness >= klar.backgroundSharpness * 0.5; i++) fremd = await seenByBen();
+        const jetzt = await erkennung(a);
+        const graue = await a.evaluate(`document.querySelectorAll('#hintergrund-regler input:disabled').length`);
+        check(
+            `fertige Lösung „${wert}": rechnet ohne Fehler, die anderen sehen den Raum nur weichgezogen, die Regler der eigenen Erkennung sind grau`,
+            jetzt.stufe === wert && !jetzt.ersatz && jetzt.fehler === erst.fehler && fremd?.backgroundSharpness < klar.backgroundSharpness * 0.5 && graue === (wert === 'litematte' ? 6 : 5),
+            JSON.stringify({ jetzt, schaerfe: fremd?.backgroundSharpness, graue }),
+        );
+        // Der Regler für den Weichzeichner gilt auch hier, ohne dass etwas neu lädt
+        await a.evaluate(`(() => { const regler = document.getElementById('regler-unschaerfe'); regler.value = 20; regler.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await a.waitFor(`window.__meetHintergrund.bilder > ${jetzt.bilder + 3}`, { label: `${wert} rechnet mit stärkerem Weichzeichner`, timeout: 60_000 });
+        check(`fertige Lösung „${wert}": rechnet nach dem Verstellen des Weichzeichners ohne Fehler weiter`, (await erkennung(a)).fehler === erst.fehler);
+        await a.evaluate(`localStorage.removeItem('meet:hintergrund-regler'); document.getElementById('regler-unschaerfe').value = 12; document.getElementById('regler-unschaerfe').dispatchEvent(new Event('input', { bubbles: true }))`);
+        if (process.env.MEET_BILD && wert === 'litematte') {
+            await a.evaluate(`document.getElementById('hintergrund-stufe').scrollIntoView({ block: 'center' })`);
+            await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-fertig.png'));
+        }
+    }
     await stufeWaehlen(HINTERGRUND_STUFE);
     await a.waitFor(`window.__meetHintergrund.stufe === '${STUFE_NAME}' && document.getElementById('hintergrund-status').hidden`, { label: 'festgelegte Stufe wieder geladen', timeout: 90_000 });
     // Die drei Wege hinaus, jeweils gerollt und mit offener Feineinstellung. Danach geht das

@@ -1279,6 +1279,15 @@ kbd {
     margin-bottom: 0.9rem;
 }
 
+/* Gilt für den gewählten Filter nicht */
+.regler.aus {
+    opacity: 0.45;
+}
+
+.feineinstellung-filter {
+    min-height: 2.9em;
+}
+
 .regler output {
     font-size: 0.85rem;
     font-variant-numeric: tabular-nums;

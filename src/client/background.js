@@ -11,12 +11,19 @@ export const BLUR_RADIUS = 12;
 export const TUNING_KEY = 'meet:hintergrund-regler';
 // Unter diesem Namen liest die Erkennung eine von Hand gewählte Stufe (transformer.js)
 export const STAGE_KEY = 'meet:hintergrund-stufe';
-// Die wählbaren Stufen: der gespeicherte Wert ('auto' für die Wahl nach Messung) und der Name
+// Die wählbaren Filter: der gespeicherte Wert ('auto' für die Wahl nach Messung), der Name, wie
+// viel der Browser beim ersten Mal lädt (MB) und ein Satz dazu. Die oberen sind die Stufen der
+// eigenen Erkennung, fertig: eine fertige Lösung aus dem Netz (src/client/hintergrund/index.js);
+// für sie gelten die Regler nicht, nur die Stärke des Weichzeichners (außer bei immerGleichWeich)
 export const STAGES = Object.freeze([
-    Object.freeze({ value: 'auto', name: 'Automatisch' }),
-    Object.freeze({ value: 'modnet', name: 'Stark (schnelle Grafikkarte)' }),
-    Object.freeze({ value: 'mediapipe-fein', name: 'Fein (jede Grafikkarte)' }),
-    Object.freeze({ value: 'mediapipe', name: 'Klein (ohne Grafikkarte)' }),
+    Object.freeze({ value: 'auto', name: 'Automatisch', mb: '11 bis 49', hint: 'Misst, was dieser Rechner schafft, und wählt danach eine der drei Stufen.' }),
+    Object.freeze({ value: 'modnet', name: 'Stark (schnelle Grafikkarte)', mb: 49, hint: 'Feine Haare und Kanten, nur mit schneller Grafikkarte flüssig.' }),
+    Object.freeze({ value: 'mediapipe-fein', name: 'Fein (jede Grafikkarte)', mb: 26, hint: 'Saubere Umrisse, läuft auf jeder echten Grafikkarte.' }),
+    Object.freeze({ value: 'mediapipe', name: 'Klein (ohne Grafikkarte)', mb: 11, hint: 'Läuft überall. Die Vorgabe.' }),
+    Object.freeze({ value: 'litematte', name: 'LiteMatte', mb: 5, fertig: true, immerGleichWeich: true, hint: 'Von 2026, klein und schnell, rechnet auf dem Prozessor. Der Weichzeichner ist immer gleich stark.' }),
+    Object.freeze({ value: 'rvm', name: 'Robust Video Matting', mb: 37, fertig: true, hint: 'Von ByteDance, für Videos gebaut. Braucht eine gute Grafikkarte, sonst ruckelt es.' }),
+    Object.freeze({ value: 'livekit', name: 'LiveKit', mb: 11, fertig: true, hint: 'Der Filter, den der Meeting-Server selbst mitbringt.' }),
+    Object.freeze({ value: 'twilio', name: 'Twilio', mb: 3, fertig: true, hint: 'Aus der Videotelefonie von Twilio, rechnet auf dem Prozessor.' }),
 ]);
 // Gilt, solange niemand eine andere Stufe wählt. Diese und die Vorgaben der Regler sind
 // am 01.01.2027 im Meeting ausprobiert und so festgelegt worden
@@ -36,7 +43,7 @@ export const TUNING = Object.freeze(
 export const CATALOG_URL = '/hintergruende/verzeichnis.json';
 export const CATALOG_DIR = '/hintergruende';
 // Wird erst geladen, wenn jemand einen Hintergrund wählt. Die Erkennung lädt dann ihre
-// Dateien je Stufe selbst (src/client/hintergrund): rund 11, 26 oder 49 MB
+// Dateien je Filter selbst (src/client/hintergrund); wie viel, steht in STAGES (mb)
 const MODULE_URL = '/js/hintergrund.bundle.js';
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const FILE_PATTERN = /^[a-z0-9][a-z0-9-]*\.(png|jpe?g|webp)$/i;
@@ -331,7 +338,7 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
                     await active?.processor.reloadStage?.();
                     return true;
                 } catch (error) {
-                    report('error', 'Diese Stufe konnte nicht geladen werden.');
+                    report('error', 'Dieser Filter konnte nicht geladen werden.');
                     report('failure', error);
                     return false;
                 } finally {

@@ -1396,7 +1396,7 @@ const hintergrund = createBackgroundManager({
     storage: safeStorage(),
     notify: {
         busy: (busy) => {
-            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : `Erkennung wird geladen, einmalig ${hintergrund.stage === DEFAULT_STAGE ? 'rund 11' : '11 bis 49'} MB…`) : null);
+            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : `Filter wird geladen, einmalig rund ${hintergrundFilter().mb} MB…`) : null);
             if (busy) {
                 showHintergrundError(null);
                 // Eine neue Wahl richtet die Erkennung neu: ein Hinweis auf ihren Ausfall hat sich erledigt
@@ -1419,6 +1419,11 @@ if (isBackgroundSupported()) hintergrundButton.hidden = false;
 syncHintergrund();
 
 hintergrundButton.addEventListener('click', openHintergrund);
+// Der gewählte Filter (STAGES in background.js)
+function hintergrundFilter() {
+    return STAGES.find(({ value }) => value === hintergrund.stage);
+}
+
 // Jede Wahl gilt schon; „Übernehmen und schließen" ist der Ausgang, den man dafür sucht
 for (const button of [$('#hintergrund-close'), $('#hintergrund-fertig')]) button.addEventListener('click', () => hintergrundDialog.close());
 
@@ -1539,7 +1544,7 @@ const hintergrundFein = $('#hintergrund-fein');
 const hintergrundBild = $('#hintergrund-bild');
 const hintergrundStufe = $('#hintergrund-stufe');
 // Namen der Stufen für die Anzeige, was gerade rechnet (STUFEN in hintergrund/stufe.js)
-const STUFEN_NAMEN = { 'modnet-gross': 'Stark', 'modnet-klein': 'Stark, verkleinert', 'mediapipe-fein': 'Fein', mediapipe: 'Klein' };
+const STUFEN_NAMEN = { 'modnet-gross': 'Stark', 'modnet-klein': 'Stark, verkleinert', 'mediapipe-fein': 'Fein', mediapipe: 'Klein', ...Object.fromEntries(STAGES.filter(({ fertig }) => fertig).map(({ value, name }) => [value, name])) };
 let hintergrundSpur = null;
 let hintergrundUhr = null;
 
@@ -1562,14 +1567,23 @@ const hintergrundRegler = TUNING.map(({ id, name, min, max, unit, hint }) => {
     return { id, unit, field, input, output };
 });
 $('#hintergrund-regler').append(...hintergrundRegler.map(({ field }) => field));
-hintergrundStufe.append(...STAGES.map(({ value, name }) => new Option(name, value)));
+for (const [label, fertig] of [['Eigene Erkennung', false], ['Fertige Lösungen', true]]) {
+    const gruppe = Object.assign(document.createElement('optgroup'), { label });
+    gruppe.append(...STAGES.filter((stage) => Boolean(stage.fertig) === fertig).map(({ value, name }) => new Option(name, value)));
+    hintergrundStufe.append(gruppe);
+}
 
 function syncHintergrundRegler() {
-    for (const { id, unit, input, output } of hintergrundRegler) {
+    const { fertig = false, immerGleichWeich = false, hint } = hintergrundFilter();
+    for (const { id, unit, field, input, output } of hintergrundRegler) {
         input.value = hintergrund.tuning[id];
         output.textContent = [hintergrund.tuning[id], unit].filter((part) => part !== '').join(' ');
+        // Eine fertige Lösung glättet selbst; nur die Stärke des Weichzeichners gilt meist auch dort
+        input.disabled = fertig && (id !== 'unschaerfe' || immerGleichWeich);
+        field.classList.toggle('aus', input.disabled);
     }
     hintergrundStufe.value = hintergrund.stage;
+    $('#hintergrund-stufe-hinweis').textContent = fertig ? `${hint} Die grauen Regler gelten nur für die eigene Erkennung.` : hint;
 }
 
 // Zeigt das eigene Bild und einmal je Sekunde, was die Erkennung gerade leistet
@@ -1588,14 +1602,14 @@ function startHintergrundBild() {
         const stand = $('#hintergrund-stand');
         if (!hintergrund.isApplied || !info?.stufe) {
             zuvor = null;
-            stand.textContent = 'Wähle oben einen Hintergrund, dann wirken die Regler.';
+            stand.textContent = 'Wähle oben einen Hintergrund, dann wirken Filter und Regler.';
             return;
         }
         // Die Zeit zwischen zwei Anzeigen schwankt, darum wird sie gemessen
         const jetzt = { bilder: info.bilder, zeit: performance.now() };
         const rate = zuvor && jetzt.bilder >= zuvor.bilder ? Math.round(((jetzt.bilder - zuvor.bilder) * 1000) / (jetzt.zeit - zuvor.zeit)) : null;
         zuvor = jetzt;
-        stand.textContent = `Es rechnet: ${STUFEN_NAMEN[info.stufe] ?? info.stufe}, ${info.bildMs} ms je Bild${rate === null ? '' : `, ${rate} Bilder je Sekunde`}`;
+        stand.textContent = `Es rechnet: ${STUFEN_NAMEN[info.stufe] ?? info.stufe}${info.rechner ? ` (${info.rechner})` : ''}, ${info.bildMs} ms je Bild${rate === null ? '' : `, ${rate} Bilder je Sekunde`}`;
     };
     zeigen();
     hintergrundUhr = setInterval(zeigen, 1000);

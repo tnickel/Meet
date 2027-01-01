@@ -23,12 +23,20 @@ await build({
 });
 
 // Die Hintergrund-Erkennung ist ein eigenes Modul, das die Seite erst bei Bedarf lädt.
-// Als ES-Modul, damit es per import() nachgeladen werden kann.
+// Als ES-Modul, damit es per import() nachgeladen werden kann. splitting: Jede fertige Lösung
+// wird ein eigenes Stück, das der Browser nur lädt, wenn sie jemand wählt. Die Stücke tragen
+// eine Prüfsumme im Namen; alte Stücke räumt der Bau vorher weg
+const jsOrdner = path.join(rootDir, 'public', 'js');
+for (const name of fs.existsSync(jsOrdner) ? fs.readdirSync(jsOrdner) : []) {
+    if (/^hintergrund-.*\.bundle\.js(\.map)?$/.test(name)) fs.rmSync(path.join(jsOrdner, name));
+}
 await build({
     ...shared,
     entryPoints: { hintergrund: 'src/client/hintergrund/index.js' },
     format: 'esm',
     target: ['es2020'],
+    splitting: true,
+    chunkNames: 'hintergrund-[hash]',
 });
 
 // Die WebAssembly-Dateien der Hintergrund-Erkennung liegen in den Paketen
@@ -63,7 +71,19 @@ const ortPaket = paketOrdner('onnxruntime-web');
 kopieren(path.join(ortPaket, 'dist'), ['ort.webgpu.min.mjs', 'ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'], ['ort']);
 console.log(`  public\\hintergrund\\ort         ONNX Runtime Web ${JSON.parse(fs.readFileSync(path.join(ortPaket, 'package.json'), 'utf8')).version} (WebGPU) kopiert`);
 
-// Das Modell für MODNet gehört ins Repository (public/hintergrund/modnet_fp32.onnx); fehlt es,
-// scheitert der Bau hier und nicht erst beim Nutzer
-const modell = path.join(rootDir, 'public', 'hintergrund', 'modnet_fp32.onnx');
-if (!fs.existsSync(modell)) throw new Error('public/hintergrund/modnet_fp32.onnx fehlt (siehe public/hintergrund/QUELLEN.md).');
+// Die fertigen Lösungen: LiteMatte (Modell und die Rechenbibliothek TensorFlow.js) und Twilio
+// (Modell und TensorFlow Lite) bringen ihre Dateien in ihren Paketen mit
+const liteMatte = path.join(paketOrdner('litematte'), 'model');
+for (const teil of fs.readdirSync(liteMatte)) kopieren(path.join(liteMatte, teil), fs.readdirSync(path.join(liteMatte, teil)), ['litematte', 'modell', teil]);
+const tfjs = path.join(paketOrdner('@tensorflow/tfjs-backend-wasm'), 'dist');
+kopieren(tfjs, fs.readdirSync(tfjs).filter((name) => name.endsWith('.wasm')), ['litematte', 'wasm']);
+const twilio = path.join(paketOrdner('@twilio/video-processors'), 'dist', 'build');
+kopieren(twilio, fs.readdirSync(twilio).filter((name) => /^(tflite|selfie)/.test(name)), ['twilio']);
+console.log('  public\\hintergrund\\litematte   LiteMatte kopiert');
+console.log('  public\\hintergrund\\twilio      Filter von Twilio kopiert');
+
+// Die Modelle für MODNet und Robust Video Matting gehören ins Repository; fehlt eines, scheitert
+// der Bau hier und nicht erst beim Nutzer
+for (const name of ['modnet_fp32.onnx', 'rvm_mobilenetv3_fp32.onnx']) {
+    if (!fs.existsSync(path.join(rootDir, 'public', 'hintergrund', name))) throw new Error(`public/hintergrund/${name} fehlt (siehe public/hintergrund/QUELLEN.md).`);
+}

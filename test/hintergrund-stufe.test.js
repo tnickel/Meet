@@ -3,10 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { AUTO, KURZTEST_GRENZE, STUFEN, createAnpassung, createUeberbrueckung, istEchteGrafikkarte, modnetGroesse, parseWunsch, reglerWerte, waehleStufe } from '../src/client/hintergrund/stufe.js';
+import { AUTO, FERTIGE, KURZTEST_GRENZE, STUFEN, createAnpassung, createUeberbrueckung, istEchteGrafikkarte, modnetGroesse, parseWunsch, reglerWerte, waehleStufe } from '../src/client/hintergrund/stufe.js';
 import { nachTensor } from '../src/client/hintergrund/modnet.js';
 import { GANZES_BILD, istZuGross, naechsterAusschnitt, personenKasten, saeubern } from '../src/client/hintergrund/mediapipe.js';
-import { parseTuning } from '../src/client/background.js';
+import { STAGES, parseTuning } from '../src/client/background.js';
 import { rootDir } from '../server/config.js';
 import { startTestServer } from './helpers.js';
 
@@ -64,6 +64,14 @@ describe('Stufen der Hintergrund-Erkennung', () => {
         assert.equal(parseWunsch('mediapipe-fein'), 'mediapipe-fein');
         assert.equal(parseWunsch('mediapipe'), 'mediapipe');
         for (const wert of [null, undefined, '', 'auto', 'MODNET', 'MediaPipe', 'gpu', 42, {}]) assert.equal(parseWunsch(wert), AUTO);
+    });
+
+    it('jeder Filter der Auswahl kommt in der Erkennung an, die fertigen Lösungen sind in beiden dieselben', () => {
+        for (const { value } of STAGES) assert.equal(parseWunsch(value), value);
+        assert.deepEqual(
+            STAGES.filter(({ fertig }) => fertig).map(({ value }) => value),
+            [...FERTIGE],
+        );
     });
 });
 
@@ -201,6 +209,11 @@ describe('Eingabe für MODNet', () => {
         assert.deepEqual(Array.from(daten.slice(0, 4)), [-1, 1, 1, -1], 'Rot-Ebene');
         assert.deepEqual(Array.from(daten.slice(4, 8)), [-1, 1, -1, 1], 'Grün-Ebene');
         assert.deepEqual(Array.from(daten.slice(8, 12)), [-1, 1, -1, -1], 'Blau-Ebene');
+    });
+
+    it('für Robust Video Matting reichen die Werte von 0 bis 1', () => {
+        const daten = nachTensor(new Uint8ClampedArray([0, 255, 51, 255]), 1, 1, 0);
+        assert.deepEqual(Array.from(daten, (wert) => Math.round(wert * 1000) / 1000), [0, 1, 0.2]);
     });
 
     it('ein mittleres Grau wird fast genau null', () => {

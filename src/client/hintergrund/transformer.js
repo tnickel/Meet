@@ -17,6 +17,8 @@ import { STUFEN, AUTO, parseWunsch, istEchteGrafikkarte, waehleStufe, modnetGroe
 const UEBERBRUECKEN = 20;
 // Nach so vielen Bildern am Stück ohne Ergebnis gilt die Erkennung als ausgefallen
 const AUSFALL_NACH = 15;
+// Die Deckkraft einer fertigen Lösung gilt, wie sie kommt: ohne eigene Glättung und Regler
+const UNVERAENDERT = Object.freeze({ kante: 0, halten: 0, reaktion: 0, rauschen: 0, schutz: 0, zugabe: 0, weichheit: 0.5 });
 const AUS = 'aus';
 const WEICH = 'weich';
 const BILD = 'bild';
@@ -72,9 +74,11 @@ function ladeBild(pfad) {
 }
 
 export class HintergrundTransformer {
-    constructor() {
+    // fertige: die fertigen Lösungen, je Name eine Funktion, die sie lädt (index.js)
+    constructor(fertige = {}) {
+        this.fertige = fertige;
         // Der Zustand der Erkennung, für Prüfungen und die Fehlersuche (je Bild aktualisiert)
-        this.info = { stufe: null, motor: null, wunsch: AUTO, kurztest: null, modellMs: 0, bildMs: 0, bilder: 0, fehler: 0, ausgesetzt: 0, bild: null, gleitkomma: null };
+        this.info = { stufe: null, motor: null, wunsch: AUTO, ersatz: false, rechner: null, kurztest: null, modellMs: 0, bildMs: 0, bilder: 0, fehler: 0, ausgesetzt: 0, bild: null, gleitkomma: null };
         this.canvas = undefined;
         this.gl = undefined;
         this.verfeinerung = undefined;
@@ -92,6 +96,8 @@ export class HintergrundTransformer {
         this.modus = AUS;
         this.bild = null;
         this.bildPfad = null;
+        // Die Adresse des Bilds, das gerade gilt (bildPfad gilt schon, während es noch lädt)
+        this.bildAdresse = null;
         this.hintergrundBlatt = null;
         this.hintergrundNeu = false;
         this.beschaftigt = false;
@@ -136,14 +142,30 @@ export class HintergrundTransformer {
     // Wählt die Stufe und lädt ihren Motor
     async motorLaden() {
         const wunsch = leseWunsch();
+        const fertige = this.fertige[wunsch];
         this.info.wunsch = wunsch;
+        this.info.ersatz = false;
         this.fest = wunsch !== AUTO;
-        // Für MediaPipe wird die Grafikkarte gar nicht erst geweckt
-        this.karte = wunsch.startsWith('mediapipe') ? null : await grafikkarteMessen();
+        // Nur MODNet und Robust Video Matting rechnen über WebGPU; für die anderen wird die
+        // Grafikkarte gar nicht erst geweckt
+        this.karte = [AUTO, 'modnet', 'rvm'].includes(wunsch) ? await grafikkarteMessen() : null;
         this.info.kurztest = this.karte?.kurztest ?? null;
+        if (fertige) {
+            this.wechselt = true;
+            try {
+                await this.motorEinsetzen(await fertige(this.karte ?? {}), { name: wunsch, motor: wunsch });
+                return;
+            } catch (fehler) {
+                // Dann rechnet die kleine Stufe: Ohne Motor ginge das rohe Kamerabild hinaus
+                console.error(`Meet: Die fertige Lösung ${wunsch} ließ sich nicht laden.`, fehler);
+                this.info.ersatz = true;
+            } finally {
+                this.wechselt = false;
+            }
+        }
         const auskunft = this.gl.getExtension('WEBGL_debug_renderer_info');
         const webgl = istEchteGrafikkarte(this.gl.getParameter(auskunft ? auskunft.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER));
-        this.stufe = waehleStufe({ webgpu: Boolean(this.karte), webgl, kurztest: this.karte?.kurztest ?? 0, wunsch });
+        this.stufe = this.info.ersatz ? STUFEN.length - 1 : waehleStufe({ webgpu: Boolean(this.karte), webgl, kurztest: this.karte?.kurztest ?? 0, wunsch });
         this.fehlerFolge = 0;
         await this.motorWechseln();
     }
@@ -156,20 +178,7 @@ export class HintergrundTransformer {
             const stufe = STUFEN[this.stufe];
             try {
                 const motor = stufe.motor === 'modnet' ? await createModnet({ device: this.karte?.device, groesse: () => modnetGroesse(this.breite, this.hoehe, stufe) }) : await createMediaPipe({ modell: stufe.modell });
-                if (this.zerstoert) {
-                    this.wechselt = false;
-                    await motor.schliessen().catch(() => {});
-                    return;
-                }
-                const alter = this.motor;
-                this.motor = motor;
-                this.kante = stufe.kante;
-                this.ueberbrueckung.neu();
-                this.anpassung = createAnpassung({ schwelleMs: stufe.schwelleMs });
-                this.wechselt = false;
-                await alter?.schliessen().catch(() => {});
-                this.info.stufe = stufe.name;
-                this.info.motor = stufe.motor;
+                await this.motorEinsetzen(motor, stufe);
                 return;
             } catch (fehler) {
                 letzteMeldung = fehler;
@@ -179,6 +188,28 @@ export class HintergrundTransformer {
         this.wechselt = false;
         this.motor = undefined;
         throw letzteMeldung ?? new Error('Die Erkennung ließ sich nicht laden.');
+    }
+
+    // Ein geladener Motor löst den bisherigen ab
+    async motorEinsetzen(motor, { name, motor: art, kante = 0, schwelleMs }) {
+        this.wechselt = false;
+        if (this.zerstoert) {
+            await motor.schliessen().catch(() => {});
+            return;
+        }
+        const alter = this.motor;
+        this.motor = motor;
+        this.kante = kante;
+        this.fehlerFolge = 0;
+        this.ueberbrueckung.neu();
+        this.anpassung = createAnpassung({ schwelleMs });
+        this.info.stufe = name;
+        this.info.motor = art;
+        // Wo er rechnet, wenn er das selbst entscheidet (Robust Video Matting)
+        this.info.rechner = motor.rechner ?? null;
+        // Der alte rechnet vielleicht noch an einem Bild
+        for (let i = 0; alter && this.beschaftigt && i < 100; i += 1) await new Promise((weiter) => setTimeout(weiter, 10));
+        await alter?.schliessen().catch(() => {});
     }
 
     // Zur Laufzeit: wird der Motor zu langsam, kommt eine Stufe tiefer. Der alte läuft weiter,
@@ -222,38 +253,36 @@ export class HintergrundTransformer {
                 this.hintergrundNeu = true;
             }
             const anfang = performance.now();
-            const roh = this.ueberbrueckung.pruefe(await this.motor.alpha(frame), Math.round((UEBERBRUECKEN * this.regler.halten) / 100));
+            const motor = this.motor;
+            if (motor.zeichne) {
+                // Eine fertige Lösung liefert gleich das ganze Bild
+                const neu = this.modus === BILD && this.hintergrundZuschneiden();
+                const bild = this.modus === BILD ? { bildPfad: this.bildAdresse, blatt: this.hintergrundBlatt, neu } : { bildPfad: null, blatt: null, neu };
+                const fertig = await motor.zeichne(frame, { ...bild, weich: this.regler.unschaerfe });
+                if (!this.zerstoert) this.verfeinerung.zeigen(fertig);
+                if (fertig instanceof VideoFrame) fertig.close();
+                if (this.zerstoert) return;
+                controller.enqueue(new VideoFrame(this.canvas, { timestamp: frame.timestamp }));
+                this.vermerken(anfang, performance.now());
+                return;
+            }
+            const eigen = !this.fertige[this.info.stufe];
+            const alpha = await motor.alpha(frame);
             if (this.zerstoert) return;
+            const roh = eigen ? this.ueberbrueckung.pruefe(alpha, Math.round((UEBERBRUECKEN * this.regler.halten) / 100)) : alpha;
             const nachModell = performance.now();
             this.verfeinerung.bild(frame);
-            const { bogen, ...werte } = reglerWerte(this.regler, roh.bogen);
+            const { bogen, ...werte } = eigen ? { kante: this.kante, ...reglerWerte(this.regler, roh.bogen) } : UNVERAENDERT;
             this.verfeinerung.alpha(roh.werte, roh.breite, roh.hoehe, { bereich: roh.bereich, bogen });
-            this.verfeinerung.verfeinern({ kante: this.kante, ...werte });
+            this.verfeinerung.verfeinern(werte);
             if (this.modus === BILD && this.bild) {
-                const neu = this.hintergrundNeu;
-                if (neu) {
-                    // Das Bild füllt das Kamerabild, ohne sich zu verzerren; was übersteht, fällt weg
-                    const massstab = Math.max(breite / this.bild.width, hoehe / this.bild.height);
-                    const [b, h] = [this.bild.width * massstab, this.bild.height * massstab];
-                    this.hintergrundBlatt ??= new OffscreenCanvas(breite, hoehe);
-                    this.hintergrundBlatt.width = breite;
-                    this.hintergrundBlatt.height = hoehe;
-                    this.hintergrundBlatt.getContext('2d').drawImage(this.bild, (breite - b) / 2, (hoehe - h) / 2, b, h);
-                    this.hintergrundNeu = false;
-                }
+                const neu = this.hintergrundZuschneiden();
                 this.verfeinerung.zusammensetzen({ bildQuelle: this.hintergrundBlatt, neu });
             } else {
                 this.verfeinerung.zusammensetzen({ weich: this.regler.unschaerfe });
             }
             controller.enqueue(new VideoFrame(this.canvas, { timestamp: frame.timestamp }));
-            const info = this.info;
-            info.modellMs = Math.round(nachModell - anfang);
-            info.bildMs = Math.round(performance.now() - anfang);
-            info.bilder += 1;
-            if (this.ueberbrueckung.ausgesetzt) info.ausgesetzt += 1;
-            info.bild = `${breite}x${hoehe}`;
-            if (this.fehlerFolge >= AUSFALL_NACH) globalThis.dispatchEvent?.(new Event(ERHOLT_EVENT));
-            this.fehlerFolge = 0;
+            this.vermerken(anfang, nachModell);
             this.anpassen(roh.dauerMs);
         } catch (fehler) {
             this.ausfall(fehler);
@@ -261,6 +290,33 @@ export class HintergrundTransformer {
             if (!weitergereicht) frame.close();
             this.beschaftigt = false;
         }
+    }
+
+    // Schneidet das Hintergrundbild auf das Kamerabild zu, wenn sich eines von beiden geändert hat;
+    // liefert, ob es das hat. Es füllt das Kamerabild, ohne sich zu verzerren; was übersteht, fällt weg
+    hintergrundZuschneiden() {
+        if (!this.hintergrundNeu) return false;
+        const { breite, hoehe, bild } = this;
+        const massstab = Math.max(breite / bild.width, hoehe / bild.height);
+        const [b, h] = [bild.width * massstab, bild.height * massstab];
+        this.hintergrundBlatt ??= new OffscreenCanvas(breite, hoehe);
+        this.hintergrundBlatt.width = breite;
+        this.hintergrundBlatt.height = hoehe;
+        this.hintergrundBlatt.getContext('2d').drawImage(bild, (breite - b) / 2, (hoehe - h) / 2, b, h);
+        this.hintergrundNeu = false;
+        return true;
+    }
+
+    // Ein Bild ist fertig: Zeiten und Zähler für die Anzeige und die Fehlersuche
+    vermerken(anfang, nachModell) {
+        const info = this.info;
+        info.modellMs = Math.round(nachModell - anfang);
+        info.bildMs = Math.round(performance.now() - anfang);
+        info.bilder += 1;
+        if (this.ueberbrueckung.ausgesetzt) info.ausgesetzt += 1;
+        info.bild = `${this.breite}x${this.hoehe}`;
+        if (this.fehlerFolge >= AUSFALL_NACH) globalThis.dispatchEvent?.(new Event(ERHOLT_EVENT));
+        this.fehlerFolge = 0;
     }
 
     // Ein Bild ließ sich nicht rechnen: Es wird übersprungen, die anderen sehen das letzte
@@ -299,6 +355,7 @@ export class HintergrundTransformer {
             }
             this.bild?.close();
             this.bild = bild;
+            this.bildAdresse = imagePath;
             this.modus = BILD;
             this.hintergrundNeu = true;
         }
@@ -335,8 +392,9 @@ export class HintergrundTransformer {
 //   createProcessor({ mode: 'background-blur', blurRadius }) oder
 //   createProcessor({ mode: 'virtual-background', imagePath })
 // und zum Umschalten ohne Abreißen: processor.switchTo(...)
-export function createProcessor(options, name = 'meet-hintergrund') {
-    const transformer = new HintergrundTransformer();
+// fertige: die fertigen Lösungen, zwischen denen sich umschalten lässt (index.js)
+export function createProcessor(options, fertige, name = 'meet-hintergrund') {
+    const transformer = new HintergrundTransformer(fertige);
     // Für Prüfungen und die Fehlersuche: der Zustand der letzten Erkennung dieser Seite
     globalThis.__meetHintergrund = transformer.info;
     const processor = new ProcessorWrapper(transformer, name, { maxFps: 30 });
@@ -351,6 +409,9 @@ export function createProcessor(options, name = 'meet-hintergrund') {
     processor.switchTo = (wert) => processor.updateTransformerOptions(einstellungen(wert));
     // Die Regler der Feineinstellung, und: die von Hand gewählte Stufe neu lesen und laden
     processor.tune = (regler) => transformer.einstellen(regler);
-    processor.reloadStage = () => transformer.motorLaden();
+    processor.reloadStage = async () => {
+        await transformer.motorLaden();
+        if (transformer.info.ersatz) throw new Error(`${transformer.info.wunsch} ließ sich nicht laden, es rechnet ${transformer.info.stufe}.`);
+    };
     return processor;
 }

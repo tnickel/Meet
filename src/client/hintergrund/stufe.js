@@ -19,6 +19,10 @@ export const STUFEN = Object.freeze([
 
 export const AUTO = 'auto';
 
+// Die fertigen Lösungen aus dem Netz, zum Vergleichen (index.js). Sie gehören nicht zur Leiter
+// der Stufen: Wer eine wählt, bekommt sie, auch wenn sie auf diesem Rechner langsam ist
+export const FERTIGE = Object.freeze(['litematte', 'rvm', 'livekit', 'twilio']);
+
 // Ergebnis des Kurztests der Grafikkarte (GFLOP/s in dieser einen Rechenaufgabe), ab dem eine
 // Stufe von Anfang an gewählt wird. Gemessen am 14.12.2026: RTX 4070 etwa 22 500 (MODNet in
 // voller Größe 29 ms je Bild), kleine AMD-Einheit etwa 175 (1 100 ms). Dazwischen geschätzt;
@@ -27,7 +31,7 @@ export const KURZTEST_GRENZE = Object.freeze({ 'modnet-gross': 10000, 'modnet-kl
 
 // Erkennt eine fest gewählte Stufe (Vorgabe: DEFAULT_STAGE in ../background.js); sonst 'auto'
 export function parseWunsch(wert) {
-    return wert === 'modnet' || wert === 'mediapipe-fein' || wert === 'mediapipe' ? wert : AUTO;
+    return wert === 'modnet' || wert === 'mediapipe-fein' || wert === 'mediapipe' || FERTIGE.includes(wert) ? wert : AUTO;
 }
 
 // Rechnet WebGL2 auf einer echten Grafikkarte? Ohne sie bildet der Browser eine auf dem
