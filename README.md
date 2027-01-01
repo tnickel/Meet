@@ -45,7 +45,8 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
 - Die Bildqualität passt sich von selbst an: Jede Kamera wird in mehreren Größen
   gesendet, und jeder bekommt die Größe, die in seine Kachel passt. Bei knapper Leitung
   stellt der Meeting-Server von selbst auf eine kleinere Größe um
-- Hintergrund je Teilnehmer: Weichzeichner, eines von sechs Bildern oder ein eigenes.
+- Hintergrund je Teilnehmer: Weichzeichner, eines von sechs Bildern oder ein eigenes, mit
+  Reglern zur Feineinstellung.
   Die Erkennung läuft im Browser, ihre Modelle kommen vom eigenen Server. Sie hat zwei
   Stufen und misst von selbst, welche der Rechner schafft: ein genaues Modell auf der
   Grafikkarte (MODNet, WebGPU) oder das kleine von MediaPipe auf dem Prozessor
@@ -76,7 +77,7 @@ als sichere Seite, Kamera und Mikrofon lassen sich also freigeben.
 | --- | --- |
 | `npm run dev` | LiveKit-Testserver und Meet zusammen starten |
 | `npm test` | 343 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
-| `npm run test:e2e` | alles im echten Browser durchspielen, 317 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der schwachen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
+| `npm run test:e2e` | alles im echten Browser durchspielen, 320 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der kleinen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
 | `npm run test:bilder` | die acht Bilder der Anleitung neu aufnehmen |
 | `npm run hash-password` | Hash für ein neues Admin-Passwort erzeugen |
 | `npm run build` | Frontend neu bündeln, läuft vor jedem Start automatisch |
@@ -219,7 +220,7 @@ src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt
   shortcuts.js     Tastaturkürzel: welche Taste bewirkt was
   level.js         Aussteuerung des Mikrofons für die Anzeige im Gerätefenster
   background.js    Hintergrund: Auswahl, Speichern, Verwaltung der Erkennung
-  hintergrund/     die Erkennung selbst (zwei Stufen, Nachbearbeitung), eigenes Bündel, wird
+  hintergrund/     die Erkennung selbst (drei Stufen, Nachbearbeitung), eigenes Bündel, wird
                    erst bei Bedarf geladen
   copy.js          Link kopieren mit Bestätigung an der Schaltfläche
   chat.js, messages.js, rejoin.js, devices.js, admin-list.js, ui.js

@@ -29,6 +29,8 @@ import {
     ERHOLT_EVENT,
     OFF,
     OWN_IMAGE_ID,
+    STAGES,
+    TUNING,
     createBackgroundManager,
     isBackgroundSupported,
     parseCatalog,
@@ -1361,6 +1363,7 @@ $('#hintergrund-close').addEventListener('click', () => hintergrundDialog.close(
 async function openHintergrund() {
     hintergrundDialog.showModal();
     renderHintergrundGrid();
+    if (hintergrundFein.open) startHintergrundBild();
     try {
         const entries = await hintergrund.loadCatalog();
         if (!entries.length) showHintergrundError('Die Hintergrundbilder konnten nicht geladen werden.');
@@ -1466,6 +1469,104 @@ hintergrundFile.addEventListener('change', async () => {
         return showHintergrundError(error.message || 'Das Bild konnte nicht gelesen werden.');
     }
     await chooseHintergrund({ typ: 'bild', id: OWN_IMAGE_ID });
+});
+
+// Feineinstellung: Regler zum Ausprobieren, daneben das eigene Bild, wie es die anderen sehen.
+// Die Werte bleiben in diesem Browser
+const hintergrundFein = $('#hintergrund-fein');
+const hintergrundBild = $('#hintergrund-bild');
+const hintergrundStufe = $('#hintergrund-stufe');
+// Namen der Stufen für die Anzeige, was gerade rechnet (STUFEN in hintergrund/stufe.js)
+const STUFEN_NAMEN = { 'modnet-gross': 'Stark', 'modnet-klein': 'Stark, verkleinert', 'mediapipe-fein': 'Fein', mediapipe: 'Klein' };
+let hintergrundSpur = null;
+let hintergrundUhr = null;
+
+const hintergrundRegler = TUNING.map(({ id, name, min, max, unit, hint }) => {
+    const field = document.createElement('label');
+    field.className = 'regler';
+    const label = document.createElement('span');
+    label.className = 'field-label';
+    label.textContent = name;
+    const output = document.createElement('output');
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'range', min, max, step: 1, id: `regler-${id}` });
+    const note = document.createElement('small');
+    note.textContent = hint;
+    field.append(label, output, input, note);
+    input.addEventListener('input', () => {
+        hintergrund.setTuning({ ...hintergrund.tuning, [id]: Number(input.value) });
+        syncHintergrundRegler();
+    });
+    return { id, unit, field, input, output };
+});
+$('#hintergrund-regler').append(...hintergrundRegler.map(({ field }) => field));
+hintergrundStufe.append(...STAGES.map(({ value, name }) => new Option(name, value)));
+
+function syncHintergrundRegler() {
+    for (const { id, unit, input, output } of hintergrundRegler) {
+        input.value = hintergrund.tuning[id];
+        output.textContent = [hintergrund.tuning[id], unit].filter((part) => part !== '').join(' ');
+    }
+    hintergrundStufe.value = hintergrund.stage;
+}
+
+// Zeigt das eigene Bild und einmal je Sekunde, was die Erkennung gerade leistet
+function startHintergrundBild() {
+    stopHintergrundBild();
+    syncHintergrundRegler();
+    let zuvor = null;
+    const zeigen = () => {
+        const spur = local()?.getTrackPublication(Track.Source.Camera)?.track ?? null;
+        if (spur !== hintergrundSpur) {
+            hintergrundSpur?.detach(hintergrundBild);
+            spur?.attach(hintergrundBild);
+            hintergrundSpur = spur;
+        }
+        const info = window.__meetHintergrund;
+        const stand = $('#hintergrund-stand');
+        if (!hintergrund.isApplied || !info?.stufe) {
+            zuvor = null;
+            stand.textContent = 'Wähle oben einen Hintergrund, dann wirken die Regler.';
+            return;
+        }
+        // Die Zeit zwischen zwei Anzeigen schwankt, darum wird sie gemessen
+        const jetzt = { bilder: info.bilder, zeit: performance.now() };
+        const rate = zuvor && jetzt.bilder >= zuvor.bilder ? Math.round(((jetzt.bilder - zuvor.bilder) * 1000) / (jetzt.zeit - zuvor.zeit)) : null;
+        zuvor = jetzt;
+        stand.textContent = `Es rechnet: ${STUFEN_NAMEN[info.stufe] ?? info.stufe}, ${info.bildMs} ms je Bild${rate === null ? '' : `, ${rate} Bilder je Sekunde`}`;
+    };
+    zeigen();
+    hintergrundUhr = setInterval(zeigen, 1000);
+}
+
+function stopHintergrundBild() {
+    clearInterval(hintergrundUhr);
+    hintergrundUhr = null;
+    hintergrundSpur?.detach(hintergrundBild);
+    hintergrundSpur = null;
+}
+
+hintergrundFein.addEventListener('toggle', () => {
+    if (!hintergrundFein.open || !hintergrundDialog.open) return stopHintergrundBild();
+    startHintergrundBild();
+    // Bild und Regler liegen unter den Kacheln, oft außerhalb des Fensters
+    hintergrundFein.scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
+hintergrundDialog.addEventListener('close', stopHintergrundBild);
+hintergrundStufe.addEventListener('change', async () => {
+    await hintergrund.setStage(hintergrundStufe.value);
+    syncHintergrundRegler();
+});
+$('#hintergrund-vorgabe').addEventListener('click', async () => {
+    hintergrund.setTuning(null);
+    if (hintergrund.stage) await hintergrund.setStage('');
+    syncHintergrundRegler();
+});
+// Die Werte samt dem, was gerade rechnet: zum Weitergeben, wenn eine gute Einstellung gefunden ist
+$('#hintergrund-werte').addEventListener('click', (event) => {
+    const { stufe, kurztest, bildMs, ausgesetzt } = window.__meetHintergrund ?? {};
+    const text = JSON.stringify({ regler: hintergrund.tuning, wahl: hintergrund.stage || 'automatisch', stufe, kurztest: kurztest && Math.round(kurztest), bildMs, ausgesetzt });
+    copy(event.currentTarget, text, () => showHintergrundError(`Kopieren ging nicht. Die Werte: ${text}`));
 });
 
 // ─── Geräte, Hinweise, Restzeit ─────────────────────────────────────────────

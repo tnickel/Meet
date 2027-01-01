@@ -1,6 +1,6 @@
 {
     "name": "meet",
-    "version": "0.7.0",
+    "version": "0.9.0",
     "description": "Videomeetings im Browser mit Meeting-Zahl",
     "main": "server/index.js",
     "private": true,
