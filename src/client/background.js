@@ -11,20 +11,23 @@ export const BLUR_RADIUS = 12;
 export const TUNING_KEY = 'meet:hintergrund-regler';
 // Unter diesem Namen liest die Erkennung eine von Hand gewählte Stufe (transformer.js)
 export const STAGE_KEY = 'meet:hintergrund-stufe';
-// Die wählbaren Stufen: der gespeicherte Wert ('' für die Wahl nach Messung) und der Name
+// Die wählbaren Stufen: der gespeicherte Wert ('auto' für die Wahl nach Messung) und der Name
 export const STAGES = Object.freeze([
-    Object.freeze({ value: '', name: 'Automatisch' }),
+    Object.freeze({ value: 'auto', name: 'Automatisch' }),
     Object.freeze({ value: 'modnet', name: 'Stark (schnelle Grafikkarte)' }),
     Object.freeze({ value: 'mediapipe-fein', name: 'Fein (jede Grafikkarte)' }),
     Object.freeze({ value: 'mediapipe', name: 'Klein (ohne Grafikkarte)' }),
 ]);
+// Gilt, solange niemand eine andere Stufe wählt. Diese und die Vorgaben der Regler sind
+// am 01.01.2027 im Meeting ausprobiert und so festgelegt worden
+export const DEFAULT_STAGE = 'mediapipe';
 // Die Regler der Feineinstellung. Was ein Wert in der Erkennung bewirkt: reglerWerte in
 // src/client/hintergrund/stufe.js
 export const TUNING = Object.freeze(
     [
         { id: 'halten', name: 'Umriss festhalten', min: 0, max: 100, value: 95, unit: '%', hint: 'Höher: weniger Flimmern, solange du still sitzt. Niedriger: der Umriss folgt schneller.' },
-        { id: 'bewegung', name: 'Auf Bewegung reagieren', min: 0, max: 100, value: 50, unit: '%', hint: 'Höher: schon kleine Bewegungen führen den Umriss nach. Zieht etwas nach, höher stellen; flimmert es, niedriger.' },
-        { id: 'person', name: 'Im Zweifel zur Person', min: 0, max: 100, value: 60, unit: '%', hint: 'Höher: von dir fehlt nichts, dafür ist eher ein Stück Raum zu sehen.' },
+        { id: 'bewegung', name: 'Auf Bewegung reagieren', min: 0, max: 100, value: 22, unit: '%', hint: 'Höher: schon kleine Bewegungen führen den Umriss nach. Zieht etwas nach, höher stellen; flimmert es, niedriger.' },
+        { id: 'person', name: 'Im Zweifel zur Person', min: 0, max: 100, value: 70, unit: '%', hint: 'Höher: von dir fehlt nichts, dafür ist eher ein Stück Raum zu sehen.' },
         { id: 'rand', name: 'Ballon um die Person', min: -10, max: 60, value: 0, unit: 'px', hint: 'So viel Rand bleibt rund um dich stehen.' },
         { id: 'kante', name: 'Weiche Kante', min: 0, max: 100, value: 80, unit: '%', hint: 'Niedriger: harte, scharfe Kante.' },
         { id: 'unschaerfe', name: 'Stärke des Weichzeichners', min: 4, max: 40, value: BLUR_RADIUS, unit: '', hint: 'Gilt nur für „Weichzeichner".' },
@@ -158,18 +161,21 @@ export function readTuning(storage) {
     return parseTuning(readStored(storage, TUNING_KEY));
 }
 
+// Stehen alle Regler auf der Vorgabe, wird nichts gemerkt: Wer nichts verstellt hat, bekommt
+// so auch spätere, bessere Vorgaben
 export function writeTuning(storage, tuning) {
     try {
-        storage?.setItem(TUNING_KEY, JSON.stringify(tuning));
+        if (TUNING.every(({ id, value }) => tuning[id] === value)) storage?.removeItem(TUNING_KEY);
+        else storage?.setItem(TUNING_KEY, JSON.stringify(tuning));
     } catch {
         // Speicher voll oder gesperrt: die Regler gelten dann nur für dieses Meeting
     }
 }
 
-// Die von Hand gewählte Stufe; '' ist die Wahl nach Messung
+// Die gewählte Stufe; ohne eigene Wahl die Vorgabe. 'auto' ist die Wahl nach Messung
 export function readStage(storage) {
     const value = readStored(storage, STAGE_KEY);
-    return STAGES.some((stage) => stage.value === value) ? value : '';
+    return STAGES.some((stage) => stage.value === value) ? value : DEFAULT_STAGE;
 }
 
 // Was der Erkennung für eine Auswahl übergeben wird. imagePath ist die bereits
@@ -313,14 +319,15 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         get stage() {
             return readStage(storage);
         },
-        // Legt die Stufe fest ('' für die Wahl nach Messung). Liefert false, wenn sie sich nicht
-        // merken oder nicht laden ließ
+        // Legt die Stufe fest ('auto' für die Wahl nach Messung, null für die Vorgabe). Liefert
+        // false, wenn sie sich nicht merken oder nicht laden ließ
         setStage: (value) =>
             run(async () => {
-                const wanted = STAGES.some((stage) => stage.value === value) ? value : '';
+                const own = value !== DEFAULT_STAGE && STAGES.some((stage) => stage.value === value);
                 report('busy', true);
                 try {
-                    storage?.setItem(STAGE_KEY, wanted);
+                    if (own) storage?.setItem(STAGE_KEY, value);
+                    else storage?.removeItem(STAGE_KEY);
                     await active?.processor.reloadStage?.();
                     return true;
                 } catch (error) {

@@ -27,6 +27,7 @@ import {
     AUSFALL_EVENT,
     BLUR,
     CATALOG_URL,
+    DEFAULT_STAGE,
     ERHOLT_EVENT,
     OFF,
     OWN_IMAGE_ID,
@@ -1395,7 +1396,7 @@ const hintergrund = createBackgroundManager({
     storage: safeStorage(),
     notify: {
         busy: (busy) => {
-            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : 'Erkennung wird geladen, einmalig 11 bis 49 MB…') : null);
+            showHintergrundStatus(busy ? (hintergrund.isApplied ? 'Wird umgeschaltet…' : `Erkennung wird geladen, einmalig ${hintergrund.stage === DEFAULT_STAGE ? 'rund 11' : '11 bis 49'} MB…`) : null);
             if (busy) {
                 showHintergrundError(null);
                 // Eine neue Wahl richtet die Erkennung neu: ein Hinweis auf ihren Ausfall hat sich erledigt
@@ -1418,7 +1419,8 @@ if (isBackgroundSupported()) hintergrundButton.hidden = false;
 syncHintergrund();
 
 hintergrundButton.addEventListener('click', openHintergrund);
-$('#hintergrund-close').addEventListener('click', () => hintergrundDialog.close());
+// Jede Wahl gilt schon; „Übernehmen und schließen" ist der Ausgang, den man dafür sucht
+for (const button of [$('#hintergrund-close'), $('#hintergrund-fertig')]) button.addEventListener('click', () => hintergrundDialog.close());
 
 async function openHintergrund() {
     hintergrundDialog.showModal();
@@ -1619,13 +1621,13 @@ hintergrundStufe.addEventListener('change', async () => {
 });
 $('#hintergrund-vorgabe').addEventListener('click', async () => {
     hintergrund.setTuning(null);
-    if (hintergrund.stage) await hintergrund.setStage('');
+    if (hintergrund.stage !== DEFAULT_STAGE) await hintergrund.setStage(null);
     syncHintergrundRegler();
 });
 // Die Werte samt dem, was gerade rechnet: zum Weitergeben, wenn eine gute Einstellung gefunden ist
 $('#hintergrund-werte').addEventListener('click', (event) => {
     const { stufe, kurztest, bildMs, ausgesetzt } = window.__meetHintergrund ?? {};
-    const text = JSON.stringify({ regler: hintergrund.tuning, wahl: hintergrund.stage || 'automatisch', stufe, kurztest: kurztest && Math.round(kurztest), bildMs, ausgesetzt });
+    const text = JSON.stringify({ regler: hintergrund.tuning, wahl: hintergrund.stage, stufe, kurztest: kurztest && Math.round(kurztest), bildMs, ausgesetzt });
     copy(event.currentTarget, text, () => showHintergrundError(`Kopieren ging nicht. Die Werte: ${text}`));
 });
 

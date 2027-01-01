@@ -250,6 +250,32 @@ export async function run({ env, t, check }) {
             .then((text) => JSON.parse(text));
     await a.waitFor(`/Bilder je Sekunde/.test(document.getElementById('hintergrund-stand').textContent) && document.getElementById('hintergrund-bild').videoWidth > 0`, { label: 'Feineinstellung zeigt das eigene Bild und die Leistung' });
     const offen = await fein();
+    // Kopf und Fuß stehen fest: Auch ganz nach unten gerollt sind das Kreuz und die Schaltfläche
+    // zum Übernehmen zu sehen (am 01.01.2027 gemeldet: aus dem Fenster kam man nicht mehr heraus)
+    const ausgang = () =>
+        a
+            .evaluate(
+                `(() => { const inhalt = document.getElementById('hintergrund-inhalt'); inhalt.scrollTop = inhalt.scrollHeight; const frei = (id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }; return JSON.stringify({ gerollt: inhalt.scrollTop > 0, kreuz: frei('hintergrund-close'), fertig: frei('hintergrund-fertig'), vorgabe: frei('hintergrund-vorgabe'), breite: document.getElementById('hintergrund-dialog').scrollWidth <= document.getElementById('hintergrund-dialog').clientWidth, fenster: innerWidth + 'x' + innerHeight }); })()`,
+            )
+            .then((text) => JSON.parse(text));
+    const unten = await ausgang();
+    check('Feineinstellung, ganz nach unten gerollt: Kreuz und „Übernehmen und schließen" bleiben sichtbar', unten.gerollt && unten.kreuz && unten.fertig && unten.vorgabe && unten.breite, JSON.stringify(unten));
+    if (process.env.MEET_BILD) await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-gerollt.png'));
+    for (const [name, breite, hoehe] of [['Handy hochkant', 390, 700], ['Handy quer', 844, 390]]) {
+        await a.setViewport(breite, hoehe, { phone: true });
+        await sleep(300);
+        const handy = await ausgang();
+        check(`Feineinstellung, ${name}: Kreuz und „Übernehmen und schließen" bleiben auch gerollt sichtbar`, handy.gerollt && handy.kreuz && handy.fertig && handy.vorgabe && handy.breite, JSON.stringify(handy));
+        if (process.env.MEET_BILD) await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, `-${breite}.png`));
+    }
+    await a.setViewport(1280, 820);
+    await sleep(300);
+    await a.click('#hintergrund-werte');
+    await a.waitFor(`document.getElementById('hintergrund-werte').textContent === 'Werte kopiert'`, { label: 'Bestätigung an „Werte kopieren"' });
+    await a.click('#hintergrund-werte');
+    await a.waitFor(`document.getElementById('hintergrund-werte').textContent === 'Werte kopieren'`, { label: 'Bestätigung endet auch nach zwei Klicks', timeout: 8000 });
+    const kopie = JSON.parse(await a.evaluate('window.__meetE2E.kopie'));
+    check('Feineinstellung: „Werte kopieren" bestätigt den Klick und kopiert Regler und Stufe', kopie.regler?.bewegung === 22 && kopie.regler.person === 70 && kopie.wahl === HINTERGRUND_STUFE, JSON.stringify(kopie));
     check('Feineinstellung: zeigt das eigene Bild, sechs Regler und was gerade rechnet', offen.breite > 0 && offen.regler === 6 && offen.stand.startsWith(HINTERGRUND_STUFE === 'modnet' ? 'Es rechnet: Stark' : 'Es rechnet: Klein'), JSON.stringify(offen));
     await a.evaluate(`(() => { const regler = document.getElementById('regler-rand'); regler.value = 40; regler.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await sleep(1000);
@@ -268,7 +294,27 @@ export async function run({ env, t, check }) {
     check('Feineinstellung: die Stufe „Fein" lässt sich im laufenden Bild wählen und rechnet ohne Fehler', umgeschaltet.stufe === 'mediapipe-fein' && umgeschaltet.fehler === vorher.fehler, JSON.stringify(umgeschaltet));
     await stufeWaehlen(HINTERGRUND_STUFE);
     await a.waitFor(`window.__meetHintergrund.stufe === '${STUFE_NAME}' && document.getElementById('hintergrund-status').hidden`, { label: 'festgelegte Stufe wieder geladen', timeout: 90_000 });
-    // Zugeklappt passt das Fenster wieder ganz ins Bild; es bleibt offen
+    // Die drei Wege hinaus, jeweils gerollt und mit offener Feineinstellung. Danach geht das
+    // Fenster für die nächsten Prüfungen wieder auf
+    const offenWieder = async () => {
+        await a.click('#toggle-hintergrund');
+        await a.waitFor(`document.getElementById('hintergrund-dialog').open`);
+        await ausgang();
+    };
+    await ausgang();
+    await a.click('#hintergrund-fertig');
+    check('„Übernehmen und schließen" schließt das Fenster', !(await dialogOpen(a, 'hintergrund-dialog')));
+    await offenWieder();
+    await a.click('#hintergrund-close');
+    check('das Kreuz schließt das Fenster auch in gerolltem Zustand', !(await dialogOpen(a, 'hintergrund-dialog')));
+    await offenWieder();
+    await a.press('Escape');
+    check('Escape schließt das Fenster', !(await dialogOpen(a, 'hintergrund-dialog')));
+    await offenWieder();
+    for (const type of ['mousePressed', 'mouseReleased']) await a.connection.send('Input.dispatchMouseEvent', { type, x: 8, y: 300, button: 'left', clickCount: 1 });
+    await sleep(200);
+    check('ein Klick neben das Fenster schließt es', !(await dialogOpen(a, 'hintergrund-dialog')));
+    await offenWieder();
     await a.evaluate(`document.getElementById('hintergrund-fein').open = false`);
 
     await choose(a, 'Ozean');

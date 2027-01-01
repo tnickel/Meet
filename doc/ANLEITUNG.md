@@ -6,8 +6,8 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 343 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 320
+mit 414 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, rund 330
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
@@ -139,8 +139,8 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 343 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (320 Prüfungen), rund 9 Minuten
+npm test            # 414 Tests von Backend und Browser-Logik, wenige Sekunden
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (rund 330 Prüfungen), rund 9 Minuten
 npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
@@ -523,17 +523,23 @@ Die Wahl wird im Browser gemerkt und gilt beim nächsten Meeting wieder. Ein eig
 Bild wird auf höchstens 1280 Pixel verkleinert und nur im eigenen Browser gespeichert,
 nicht auf dem Server.
 
+Jede Wahl gilt sofort. Das Fenster schließt über „Übernehmen und schließen", das Kreuz, einen
+Klick daneben oder Esc. Kopf und Fuß des Fensters bleiben stehen, nur der Inhalt dazwischen
+rollt.
+
 So funktioniert es: Der Browser der jeweiligen Person erkennt sie vor der Kamera und
 ersetzt dahinter alles. Die anderen bekommen nur das fertige Videosignal, ihre Geräte
 haben damit keine Arbeit.
 
-Die Erkennung gibt es in drei Stufen. Welche ein Rechner schafft, misst der Browser,
-bevor er etwas Großes lädt (ein Kurztest der Grafikkarte, wenige Millisekunden):
+Die Erkennung gibt es in drei Stufen. **Vorgabe ist seit 0.11.0 „Klein"**, auf jedem Rechner. Die
+anderen wählt man unter [Feineinstellung](#feineinstellung) von Hand, oder „Automatisch": Dann
+misst der Browser, was der Rechner schafft, bevor er etwas Großes lädt (ein Kurztest der
+Grafikkarte, wenige Millisekunden):
 
-| Stufe | Wann | Erkennung | Besonderheiten |
+| Stufe | Wann bei „Automatisch" | Erkennung | Besonderheiten |
 |---|---|---|---|
 | **Klein** (`mediapipe`) | nur ohne Grafikkarte, oder wenn die mittlere Stufe zu langsam ist | das kleine Modell von MediaPipe auf dem Prozessor (rund 10,7 MB) | läuft überall; die Ränder sind gröber |
-| **Fein** (`mediapipe-fein`, seit 0.8.0) | auf jeder echten Grafikkarte, auch der kleinen im Prozessor: die Regel auf den meisten Rechnern | das große Modell von MediaPipe, gerechnet auf der Grafikkarte über WebGL2 (zusammen rund 26 MB) | saubere Umrisse an Kopf, Haaren und Schultern |
+| **Fein** (`mediapipe-fein`, seit 0.8.0) | auf jeder echten Grafikkarte, auch der kleinen im Prozessor: auf den meisten Rechnern | das große Modell von MediaPipe, gerechnet auf der Grafikkarte über WebGL2 (zusammen rund 26 MB) | saubere Umrisse an Kopf, Haaren und Schultern |
 | **Stark** (`modnet-gross`, `modnet-klein`) | schnelle Grafikkarte (RTX 4070: 34 ms je Bild); auf einer mittelstarken in verkleinerter Größe | MODNet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten |
 
 Die beiden Stufen von MediaPipe rechnen nur mit 256 × 256 Pixeln. Seit 0.8.0 bekommen sie
@@ -556,31 +562,34 @@ sitzen bleibt:
 
 Den Feinschliff teilen sich alle Stufen: Die Kante wird aus den Farben des Kamerabilds
 nachgezogen (nur MediaPipe; MODNet liefert sie schon genauer), und der alte Hintergrund wird aus
-den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor im Lauf zu langsam, schaltet
-die Erkennung von selbst eine Stufe tiefer.
+den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor bei „Automatisch" im Lauf zu
+langsam, schaltet die Erkennung von selbst eine Stufe tiefer.
 
 #### Feineinstellung
 
 Unter den Kacheln klappt „Feineinstellung" auf: das eigene Bild, wie es die anderen sehen, was
 gerade rechnet, und diese Regler. Sie wirken sofort und bleiben in diesem Browser gespeichert
-(später sollen sie in die Verwaltung):
+(später sollen sie in die Verwaltung). Die Vorgaben sind am 01.01.2027 im Meeting
+ausprobiert und festgelegt worden:
 
 | Regler | Vorgabe | Wirkung |
 |---|---|---|
-| **Erkennung** | Automatisch | legt die Stufe fest. Eine von Hand gewählte schaltet nicht von selbst zurück |
+| **Erkennung** | Klein | legt die Stufe fest; „Automatisch" wählt nach Messung. Eine von Hand gewählte schaltet nicht von selbst zurück |
 | **Umriss festhalten** | 95 % | höher: weniger Flimmern; niedriger: der Umriss folgt schneller. Bei 0 % werden auch Aussetzer nicht überbrückt |
-| **Auf Bewegung reagieren** | 50 % | höher: schon kleine Bewegungen führen den Umriss nach |
-| **Im Zweifel zur Person** | 60 % | höher: von der Person fehlt nichts, dafür ist eher ein Stück Raum zu sehen |
+| **Auf Bewegung reagieren** | 22 % | höher: schon kleine Bewegungen führen den Umriss nach |
+| **Im Zweifel zur Person** | 70 % | höher: von der Person fehlt nichts, dafür ist eher ein Stück Raum zu sehen |
 | **Ballon um die Person** | 0 px | so viel Rand bleibt rund um die Person stehen (−10 bis 60) |
 | **Weiche Kante** | 80 % | niedriger: harte Kante |
 | **Stärke des Weichzeichners** | 12 | nur für „Weichzeichner" |
 
 „Werte kopieren" legt die Einstellung samt Stufe und Rechenzeit in die Zwischenablage,
-„Zurücksetzen" stellt die Vorgaben wieder her.
+„Zurücksetzen" stellt die Vorgaben wieder her. Stehen alle Regler auf der Vorgabe, merkt sich der
+Browser nichts: Ändern sich die Vorgaben mit einer neuen Version, gelten sie dort von selbst. Die
+Vorgaben stehen in `TUNING` und `DEFAULT_STAGE` in `src/client/background.js`.
 
 #### Gemessen
 
-Am 01.01.2027 ohne Grafikkarte, an vier nachgestellten Webcam-Szenen (1280 × 720, je 72 Bilder:
+Am 01.01.2027 ohne Grafikkarte, mit den Vorgaben von 0.8.0 (Bewegung 50 %, Person 60 %), an vier nachgestellten Webcam-Szenen (1280 × 720, je 72 Bilder:
 sitzen, hinüberlehnen, sitzen; Rauschen, schwankende Helligkeit, zwei davon dunkel). **Fehlt** und
 **zu viel** sind Anteile der Personenfläche, **Flimmern** ist die Fläche, die von Bild zu Bild
 sichtbar springt, in Promille der Personenfläche. Alles im Sitzen:
@@ -672,7 +681,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht, die neuesten 500 Nachrichten bleiben auf dem Server, bis das Meeting endet. Je Minute und Adresse 60-mal lesen und 30-mal schreiben oder entfernen; falsche Zahlen zählen wie beim Beitritt | `chatTextMaxLength`, `chatMaxMessages` in `server/config.js`, `findChatMeeting` in `server/app.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
-| Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
+| Stufen der Hintergrund-Erkennung | Vorgabe „Klein". Bei „Automatisch": Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Eine fest gewählte Stufe (`meet:hintergrund-stufe`, auch die Vorgabe) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
 | Falsche Meeting-Zahlen je Adresse (bei IPv6: je Adressblock) | nach 3 verschiedenen falschen Zahlen 5 Minuten gesperrt, nach 3 weiteren 60 Minuten, danach jedes Mal 24 Stunden. Nach 24 Stunden ohne Fehler beginnt es wieder von vorn. Dieselbe falsche Zahl zählt nur einmal, Beitritt und Zustandsprüfung zählen zusammen. Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | in der Verwaltung, Karte „Schutz vor Durchprobieren"; Vorgaben: `CODE_LOCK_DEFAULTS` in `server/app.js`, `server/lockout.js` |

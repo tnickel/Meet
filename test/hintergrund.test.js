@@ -6,9 +6,11 @@ import {
     BLUR,
     BLUR_RADIUS,
     CATALOG_DIR,
+    DEFAULT_STAGE,
     OFF,
     OWN_IMAGE_ID,
     OWN_IMAGE_KEY,
+    STAGES,
     STAGE_KEY,
     STORAGE_KEY,
     TUNING,
@@ -37,6 +39,7 @@ function createStorage() {
         values,
         getItem: (key) => values.get(key) ?? null,
         setItem: (key, value) => values.set(key, String(value)),
+        removeItem: (key) => values.delete(key),
     };
 }
 
@@ -220,19 +223,35 @@ describe('Feineinstellung', () => {
         assert.ok(storage.values.has(TUNING_KEY));
         manager.setTuning(null);
         assert.deepEqual(manager.tuning, presets);
+        assert.equal(storage.values.has(TUNING_KEY), false);
     });
 
-    it('die Stufe wird gemerkt und neu geladen, Unbekanntes gilt als automatisch', async () => {
+    it('die Vorgaben sind die im Meeting ausprobierten Werte', () => {
+        assert.deepEqual(presets, { halten: 95, bewegung: 22, person: 70, rand: 0, kante: 80, unschaerfe: 12 });
+        assert.equal(DEFAULT_STAGE, 'mediapipe');
+        assert.ok(STAGES.some(({ value }) => value === DEFAULT_STAGE));
+    });
+
+    it('die Stufe wird gemerkt und neu geladen, ohne eigene Wahl gilt die Vorgabe', async () => {
         const { manager, module, storage } = createSetup();
-        assert.equal(manager.stage, '');
+        assert.equal(manager.stage, DEFAULT_STAGE);
         await manager.select(BLUR);
         assert.equal(await manager.setStage('mediapipe-fein'), true);
         assert.equal(storage.getItem(STAGE_KEY), 'mediapipe-fein');
         assert.equal(module.created[0].reloads, 1);
-        await manager.setStage('unsinn');
-        assert.equal(readStage(storage), '');
-        storage.setItem(STAGE_KEY, 'auto');
-        assert.equal(readStage(storage), '');
+        await manager.setStage('auto');
+        assert.equal(readStage(storage), 'auto');
+        // Zurücksetzen und Unbekanntes: nichts bleibt gemerkt, die Vorgabe gilt
+        for (const value of [null, 'unsinn', DEFAULT_STAGE]) {
+            storage.setItem(STAGE_KEY, 'modnet');
+            assert.equal(await manager.setStage(value), true);
+            assert.equal(storage.values.has(STAGE_KEY), false);
+            assert.equal(readStage(storage), DEFAULT_STAGE);
+        }
+        // Bis 0.10.0 stand nach dem Zurücksetzen eine leere Zeichenfolge im Speicher
+        storage.setItem(STAGE_KEY, '');
+        assert.equal(readStage(storage), DEFAULT_STAGE);
+        assert.equal(readStage(null), DEFAULT_STAGE);
     });
 });
 

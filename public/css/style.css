@@ -1126,8 +1126,45 @@ kbd {
 
 .dialog-hintergrund {
     width: min(30rem, calc(100% - 2rem));
+    padding: 0;
+    overflow: hidden;
+}
+
+/* Nur geöffnet: Ein geschlossenes <dialog> versteckt der Browser mit display: none. Kopf und
+   Fuß bleiben stehen, der Inhalt dazwischen rollt */
+.dialog-hintergrund[open] {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 2rem);
+}
+
+.dialog-hintergrund .dialog-header {
+    flex: none;
+    margin: 0;
+    padding: 1.2rem 1.5rem 0.8rem;
+}
+
+.dialog-inhalt {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0.3rem 1.5rem 1.2rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--glass-border) transparent;
+}
+
+.dialog-fuss {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    padding: 1rem 1.5rem 1.2rem;
+    border-top: 1px solid var(--glass-border);
+}
+
+.dialog-fuss .dialog-hinweis {
+    margin: 0;
 }
 
 .dialog-hinweis {
@@ -1135,13 +1172,6 @@ kbd {
     font-size: 0.9rem;
     line-height: 1.45;
     color: var(--text-secondary);
-}
-
-/* Hinweis oder Fehlermeldung direkt unter der Auswahl */
-.hintergrund-grid + .dialog-hinweis,
-.hintergrund-grid + [hidden] + .message {
-    margin-top: 1rem;
-    margin-bottom: 0;
 }
 
 .hintergrund-grid {
@@ -1218,7 +1248,8 @@ kbd {
 
 .feineinstellung-bild {
     position: sticky;
-    top: -1.5rem;
+    /* Der Innenabstand von .dialog-inhalt: Sonst schaut darüber ein Streifen Inhalt hervor */
+    top: -0.3rem;
     z-index: 1;
     margin-bottom: 0.9rem;
     padding: 0.4rem 0;
@@ -1228,7 +1259,7 @@ kbd {
 .feineinstellung-bild video {
     display: block;
     width: 100%;
-    max-height: 40vh;
+    max-height: 30vh;
     border-radius: 0.75rem;
     background: var(--bg-surface);
     object-fit: contain;
@@ -1874,6 +1905,20 @@ form#lock-form {
 }
 
 @media (max-height: 540px) {
+    /* Fenster „Hintergrund": Kopf und Fuß werden schmal, und das eigene Bild rollt mit, sonst
+       bliebe für die Regler kein Platz */
+    .dialog-hintergrund .dialog-header {
+        padding: 0.5rem 1.25rem;
+    }
+
+    .dialog-fuss {
+        padding: 0.6rem 1.25rem;
+    }
+
+    .feineinstellung-bild {
+        position: static;
+    }
+
     /* Flach (Handy quer, oder die Bildschirmtastatur ist offen): die Karten von
        Einstieg und Anmeldung sind sonst höher als das Fenster, und die Schaltfläche
        läge außerhalb des Bilds. Hier bleiben sie oben und werden enger; ist das Fenster

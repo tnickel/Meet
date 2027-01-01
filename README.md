@@ -76,8 +76,8 @@ als sichere Seite, Kamera und Mikrofon lassen sich also freigeben.
 | Befehl | Zweck |
 | --- | --- |
 | `npm run dev` | LiveKit-Testserver und Meet zusammen starten |
-| `npm test` | 343 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
-| `npm run test:e2e` | alles im echten Browser durchspielen, 320 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der kleinen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
+| `npm test` | 414 automatische Tests von Backend und Browser-Logik (wenige Sekunden) |
+| `npm run test:e2e` | alles im echten Browser durchspielen, rund 330 Prüfungen: eigener Testserver, unsichtbares Chrome, Kunstbild statt Kamera (rund 9 Minuten, braucht installiertes Chrome). Die Hintergrund-Erkennung rechnet dabei mit der kleinen Stufe; `npm run test:e2e -- --starke-karte` prüft die starke (braucht eine schnelle Grafikkarte) |
 | `npm run test:bilder` | die acht Bilder der Anleitung neu aufnehmen |
 | `npm run hash-password` | Hash für ein neues Admin-Passwort erzeugen |
 | `npm run build` | Frontend neu bündeln, läuft vor jedem Start automatisch |

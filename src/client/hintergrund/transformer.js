@@ -6,7 +6,7 @@
 // des Browsers schickt und sich um schwächere Browser kümmert.
 
 import { ProcessorWrapper } from '@livekit/track-processors';
-import { AUSFALL_EVENT, ERHOLT_EVENT, STAGE_KEY, parseTuning } from '../background.js';
+import { AUSFALL_EVENT, ERHOLT_EVENT, parseTuning, readStage } from '../background.js';
 import { createRefinement } from './verfeinerung.js';
 import { createModnet } from './modnet.js';
 import { createMediaPipe } from './mediapipe.js';
@@ -21,13 +21,16 @@ const AUS = 'aus';
 const WEICH = 'weich';
 const BILD = 'bild';
 
-// Eine erzwungene Erkennung aus dem Browser-Speicher (siehe parseWunsch), sonst 'auto'
+// Die gewählte Stufe aus dem Browser-Speicher, ohne eigene Wahl die Vorgabe. 'auto' heißt: nach
+// Messung (siehe parseWunsch). Manche Browser sperren schon den Zugriff auf den Speicher
 const leseWunsch = () => {
+    let speicher = null;
     try {
-        return parseWunsch(globalThis.localStorage?.getItem(STAGE_KEY));
+        speicher = globalThis.localStorage;
     } catch {
-        return AUTO;
+        // dann gilt die Vorgabe
     }
+    return parseWunsch(readStage(speicher));
 };
 
 // Die Grafikkarte dieser Seite: einmal gewählt und gemessen, dann für jede Erkennung der

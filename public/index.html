@@ -187,33 +187,42 @@
             <p class="dialog-hinweis keys-hinweis">Esc schließt ein Fenster und beendet das Vollbild.</p>
         </dialog>
 
-        <dialog class="dialog dialog-hintergrund" id="hintergrund-dialog">
+        <!-- Kopf und Fuß bleiben stehen, nur der Inhalt dazwischen rollt: Das Kreuz und die
+             Schaltfläche zum Übernehmen sind so auch bei offener Feineinstellung immer zu
+             sehen. closedby: Auch ein Klick neben das Fenster schließt es -->
+        <dialog class="dialog dialog-hintergrund" id="hintergrund-dialog" aria-labelledby="hintergrund-title" closedby="any">
             <div class="dialog-header">
-                <h2>Hintergrund</h2>
+                <h2 id="hintergrund-title">Hintergrund</h2>
                 <button class="icon-button" type="button" id="hintergrund-close" data-icon="close" aria-label="Schließen"></button>
             </div>
-            <p class="dialog-hinweis">Was hinter dir zu sehen ist, bei allen im Meeting.</p>
-            <div class="hintergrund-grid" id="hintergrund-grid" role="radiogroup" aria-label="Hintergrund"></div>
-            <p class="dialog-hinweis" id="hintergrund-status" role="status" hidden></p>
-            <p class="message" id="hintergrund-message" role="alert" hidden></p>
-            <!-- Feineinstellung der Erkennung, zum Ausprobieren. Die Regler baut app.js aus
-                 TUNING in background.js -->
-            <details class="feineinstellung" id="hintergrund-fein">
-                <summary>Feineinstellung</summary>
-                <div class="feineinstellung-bild">
-                    <video id="hintergrund-bild" autoplay playsinline muted></video>
-                    <p class="feineinstellung-stand" id="hintergrund-stand"></p>
-                </div>
-                <label class="field">
-                    <span class="field-label">Erkennung</span>
-                    <select class="input" id="hintergrund-stufe"></select>
-                </label>
-                <div id="hintergrund-regler"></div>
-                <div class="dialog-actions">
-                    <button class="btn btn-secondary btn-small" type="button" id="hintergrund-werte">Werte kopieren</button>
-                    <button class="btn btn-secondary btn-small" type="button" id="hintergrund-vorgabe">Zurücksetzen</button>
-                </div>
-            </details>
+            <div class="dialog-inhalt" id="hintergrund-inhalt">
+                <p class="dialog-hinweis">Was hinter dir zu sehen ist, bei allen im Meeting.</p>
+                <div class="hintergrund-grid" id="hintergrund-grid" role="radiogroup" aria-label="Hintergrund"></div>
+                <!-- Feineinstellung der Erkennung, zum Ausprobieren. Die Regler baut app.js aus
+                     TUNING in background.js -->
+                <details class="feineinstellung" id="hintergrund-fein">
+                    <summary>Feineinstellung</summary>
+                    <div class="feineinstellung-bild">
+                        <video id="hintergrund-bild" autoplay playsinline muted></video>
+                        <p class="feineinstellung-stand" id="hintergrund-stand"></p>
+                    </div>
+                    <p class="dialog-hinweis">Jede Änderung wirkt sofort und bleibt in diesem Browser gespeichert.</p>
+                    <label class="field">
+                        <span class="field-label">Erkennung</span>
+                        <select class="input" id="hintergrund-stufe"></select>
+                    </label>
+                    <div id="hintergrund-regler"></div>
+                    <div class="dialog-actions">
+                        <button class="btn btn-secondary btn-small" type="button" id="hintergrund-werte">Werte kopieren</button>
+                        <button class="btn btn-secondary btn-small" type="button" id="hintergrund-vorgabe">Zurücksetzen</button>
+                    </div>
+                </details>
+            </div>
+            <div class="dialog-fuss">
+                <p class="dialog-hinweis" id="hintergrund-status" role="status" hidden></p>
+                <p class="message" id="hintergrund-message" role="alert" hidden></p>
+                <button class="btn btn-primary btn-block" type="button" id="hintergrund-fertig">Übernehmen und schließen</button>
+            </div>
             <!-- Die Dateiauswahl öffnet die Kachel „Eigenes Bild" -->
             <input type="file" id="hintergrund-datei" accept="image/*" hidden>
         </dialog>

@@ -25,7 +25,7 @@ export const AUTO = 'auto';
 // eine zu optimistische Wahl fängt die Anpassung zur Laufzeit auf
 export const KURZTEST_GRENZE = Object.freeze({ 'modnet-gross': 10000, 'modnet-klein': 4000 });
 
-// Erkennt ein erzwungenes Wort aus einer Einstellung; sonst 'auto'
+// Erkennt eine fest gewählte Stufe (Vorgabe: DEFAULT_STAGE in ../background.js); sonst 'auto'
 export function parseWunsch(wert) {
     return wert === 'modnet' || wert === 'mediapipe-fein' || wert === 'mediapipe' ? wert : AUTO;
 }
