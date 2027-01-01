@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { AccessToken, DataPacket_Kind, RoomServiceClient } from 'livekit-server-sdk';
 
 // LiveKit meldet einen unbekannten Raum mit diesem Fehlercode
 export const isNotFound = (err) => err?.code === 'not_found';
@@ -38,6 +38,17 @@ export class LiveKitService {
     async setEndsAt(code, endsAt) {
         try {
             await this.client.updateRoomMetadata(code, roomMetadata(endsAt));
+        } catch (err) {
+            if (!isNotFound(err)) throw err;
+        }
+    }
+
+    // Schickt eine Chatnachricht an alle, die gerade im Raum sind, im selben Format wie der
+    // Chat im Browser (src/client/chat.js). Ist niemand drin, gibt es nichts zu tun
+    async sendChat(code, { id, name, text }) {
+        const payload = new TextEncoder().encode(JSON.stringify({ t: 'chat', id, name, text }));
+        try {
+            await this.client.sendData(code, payload, DataPacket_Kind.RELIABLE, { topic: 'chat' });
         } catch (err) {
             if (!isNotFound(err)) throw err;
         }

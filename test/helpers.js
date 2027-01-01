@@ -46,6 +46,7 @@ export class FakeLiveKit {
         this.metadata = new Map();
         this.tokens = [];
         this.deleted = [];
+        this.chats = [];
         this.failNext = false;
         this.publicUrl = 'ws://localhost:7880';
     }
@@ -67,6 +68,12 @@ export class FakeLiveKit {
     async setEndsAt(code, endsAt) {
         this.maybeFail();
         if (this.rooms.has(code)) this.metadata.set(code, endsAt);
+    }
+
+    // Chatnachrichten, die der Server in den Raum gibt
+    async sendChat(code, message) {
+        this.maybeFail();
+        this.chats.push({ code, ...message });
     }
 
     async countParticipants(code) {

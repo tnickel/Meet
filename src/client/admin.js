@@ -1,6 +1,6 @@
 import { request } from './api.js';
 import { $, formatClock, formatDateTime, icon, toLocalInputValue } from './ui.js';
-import { refreshDelay, sortMeetings, visibleMeetings, meetingPath, earlyVisitorsText } from './admin-list.js';
+import { refreshDelay, sortMeetings, visibleMeetings, meetingPath, earlyVisitorsText, chatInfoText } from './admin-list.js';
 import { createCopier } from './copy.js';
 
 const MINUTE = 60_000;
@@ -249,7 +249,7 @@ async function loadMeetings() {
 
 async function endMeeting(meeting) {
     const question = meeting.permanent
-        ? `Permanentes Meeting ${meeting.code} endgültig beenden? Alle Teilnehmer werden getrennt, und die Zahl gilt danach nicht mehr.`
+        ? `Permanentes Meeting ${meeting.code} endgültig beenden? Alle Teilnehmer werden getrennt, die Zahl gilt danach nicht mehr, und der Chat wird gelöscht.`
         : `Meeting ${meeting.code} wirklich beenden? Alle Teilnehmer werden getrennt.`;
     const sure = window.confirm(question);
     if (!sure) return;
@@ -389,9 +389,11 @@ function renderRow(meeting) {
     // gemeinsamen Kasten: Am Handy werden die beiden Zeilen des Blocks getrennt
     // voneinander platziert (style.css)
     const waited = earlyVisitorsText(meeting);
+    // Darunter, ob im Chat eines permanenten Meetings etwas steht
+    const chat = chatInfoText(meeting);
     const head = document.createElement('div');
     head.append(text('strong', '', meeting.title || 'Ohne Titel'), linkable ? cellCode(meeting, copyRow) : text('span', 'table-secondary code', meeting.code));
-    const what = cell(head, ...(waited ? [text('span', 'early-visitors', waited)] : []));
+    const what = cell(head, ...[waited, chat].filter(Boolean).map((line) => text('span', 'early-visitors', line)));
 
     // Zeitraum in der Ortszeit des Browsers. Datum und Uhrzeit bleiben mit geschützten
     // Leerzeichen je beisammen, damit die Zelle nur an der Stelle vor „bis" umbricht

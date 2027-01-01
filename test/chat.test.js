@@ -13,6 +13,7 @@ import {
     encodeChatHistory,
     encodeChatMessage,
     encodeHistoryRequest,
+    readStoredChat,
 } from '../src/client/chat.js';
 
 describe('Chatnachrichten', () => {
@@ -146,5 +147,19 @@ describe('Chatverlauf für alle, die dazu- oder zurückkommen', () => {
         const log = logWith('a');
         log.clear();
         assert.equal(log.messages.length, 0);
+    });
+});
+
+describe('Gespeicherter Chat permanenter Meetings', () => {
+    it('liest die Antwort des Servers und lässt Unbrauchbares weg', () => {
+        const at = '2026-12-13T14:00:00.000Z';
+        const messages = [{ id: 'a-1', name: 'Kira', text: 'Hallo', at }, { id: 'a-2', name: '', text: 'ohne Namen', at: 'x' }, { id: '!', text: 'x' }, { id: 'a-3', text: ' ' }, null];
+        assert.deepEqual(readStoredChat({ messages }), [{ id: 'a-1', name: 'Kira', text: 'Hallo', at }, { id: 'a-2', name: 'Gast', text: 'ohne Namen' }]);
+        for (const broken of [null, {}, { messages: 'x' }]) assert.deepEqual(readStoredChat(broken), []);
+    });
+
+    it('übernimmt den Namen einer Nachricht, die der Server weitergibt', () => {
+        const payload = new TextEncoder().encode(JSON.stringify({ t: CHAT_TOPIC, id: 'a-1', name: ' Kira ', text: 'Hallo' }));
+        assert.deepEqual(decodeChatMessage(payload), { id: 'a-1', text: 'Hallo', name: 'Kira' });
     });
 });

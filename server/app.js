@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import path from 'node:path';
 import { rootDir } from './config.js';
@@ -8,6 +9,7 @@ import {
     statusOf,
     normalizeName,
     normalizeTitle,
+    normalizeChatText,
     validateWindow,
     validateWindowChange,
     generateCode,
@@ -251,6 +253,29 @@ export function createApp({
         }
         return meeting;
     };
+    // Der Chat permanenter Meetings: Lesen und Schreiben haben je ein eigenes Budget
+    const chatReadLimiter = new RateLimiter({ windowMs: 60_000, max: 60 });
+    const chatWriteLimiter = new RateLimiter({ windowMs: 60_000, max: 30 });
+    // Sucht das Meeting, dessen Chat gefragt ist. Wer Zahlen rät, stößt hier an dieselben
+    // Grenzen wie bei der Zustandsabfrage (statusVariety) und beim Beitritt (findMeeting)
+    const findChatMeeting = (req, res, limiter) => {
+        const ip = clientIp(req);
+        const key = addressKey(ip);
+        const { code } = req.params;
+        if (!CODE_PATTERN.test(code)) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
+        const limit = limiter.hit(key, now());
+        const variety = statusVariety.hit(key, code, now());
+        if (!limit.allowed || !variety.allowed) {
+            res.set('Retry-After', String((limit.allowed ? variety : limit).retryAfterSec));
+            warnAbout(ip, `Chat ausgebremst: zu viele Anfragen (${code}, ${ip})`);
+            throw new ApiError(429, 'Zu viele Versuche. Bitte kurz warten.');
+        }
+        const meeting = findMeeting(code, ip, res, { countMiss: !variety.known });
+        if (!meeting) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
+        if (!meeting.permanent) throw new ApiError(409, 'Einen Chat außerhalb des Meetings gibt es nur bei permanenten Meetings.');
+        if (statusOf(meeting, now()) !== 'active') throw new ApiError(410, 'Dieses Meeting ist beendet.');
+        return meeting;
+    };
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
 
@@ -366,8 +391,50 @@ export function createApp({
             const meeting = wellFormed ? findMeeting(code, ip, res, { countMiss: !variety.known }) : undefined;
             if (!meeting) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
             res.json({
-                meeting: { code, status: statusOf(meeting, now()), startsAt: meeting.startsAt, endsAt: meeting.endsAt },
+                meeting: {
+                    code,
+                    status: statusOf(meeting, now()),
+                    startsAt: meeting.startsAt,
+                    endsAt: meeting.endsAt,
+                    // Dann zeigt die Einstiegsseite den Chat des Meetings (Vorabchat)
+                    ...(meeting.permanent ? { permanent: true } : {}),
+                },
             });
+        }),
+    );
+
+    // Der Chat eines permanenten Meetings. Er liegt auf dem Server, damit sich schon vor dem
+    // Meeting Nachrichten hinterlassen lassen, und läuft im Meeting weiter. Zugang hat, wer
+    // die Meeting-Zahl kennt: Mit ihr käme man auch ins Meeting selbst
+    app.get(
+        '/api/meetings/:code/chat',
+        handle((req, res) => {
+            const { code } = findChatMeeting(req, res, chatReadLimiter);
+            res.json({ messages: store.chat(code) });
+        }),
+    );
+
+    app.post(
+        '/api/meetings/:code/chat',
+        handle((req, res) => {
+            const { code } = findChatMeeting(req, res, chatWriteLimiter);
+            const body = req.body || {};
+            const name = normalizeName(body.name, config.limits.nameMaxLength);
+            const text = normalizeChatText(body.text, config.limits.chatTextMaxLength);
+            if (!name || !text) throw new ApiError(400, 'Bitte Namen und Nachricht eingeben.');
+            // Die Kennung vergibt der Browser: An ihr erkennen alle dieselbe Nachricht wieder,
+            // auch wenn sie im Meeting schon direkt ankam
+            const id = typeof body.id === 'string' && /^[\w-]{1,80}$/.test(body.id) ? body.id : crypto.randomUUID();
+            const message = { id, name, text, at: isoNow(now) };
+            if (store.addChatMessage(code, message, config.limits.chatMaxMessages)) {
+                // Name und Text gehören nicht ins Protokoll
+                log.info(`Chatnachricht ${code} von ${clientIp(req)}`);
+                // Wer gerade im Meeting ist, bekommt sie sofort. Gespeichert ist sie ohnehin
+                livekit.sendChat(code, message).catch((err) => {
+                    log.warn(`Chatnachricht ${code} nicht in den Raum weitergegeben: ${err?.message || err}`);
+                });
+            }
+            res.status(201).json({ messages: store.chat(code) });
         }),
     );
 
@@ -451,7 +518,7 @@ export function createApp({
                 res.json({
                     url: config.livekit.publicUrl,
                     token,
-                    meeting: { code, endsAt: current.endsAt, maxParticipants },
+                    meeting: { code, endsAt: current.endsAt, maxParticipants, ...(current.permanent ? { permanent: true } : {}) },
                 });
             } catch (err) {
                 if (err instanceof ApiError) throw err;
@@ -691,7 +758,8 @@ export function createApp({
             if (!meeting) throw new ApiError(404, 'Meeting nicht gefunden.');
 
             // Den Raum sofort auflösen. Erreicht LiveKit nicht, übernimmt der Scheduler.
-            const patch = { endedAt: meeting.endedAt || isoNow(now) };
+            // Der gespeicherte Chat geht mit dem Meeting
+            const patch = { endedAt: meeting.endedAt || isoNow(now), chat: undefined };
             try {
                 await livekit.deleteRoom(meeting.code);
                 if (!meeting.closedAt) patch.closedAt = isoNow(now);

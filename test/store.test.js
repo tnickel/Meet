@@ -84,3 +84,16 @@ describe('MeetingStore', () => {
         assert.equal(reloaded.all().length, 1);
     });
 });
+
+describe('MeetingStore: Chat permanenter Meetings', () => {
+    it('hängt an, erkennt Doppelte, behält die neuesten und lädt sie wieder', () => {
+        const file = newFile();
+        const store = new MeetingStore(file).load();
+        store.add({ code: '12345678', permanent: true, startsAt: minutesFromNow(0) });
+        assert.deepEqual(store.chat('12345678'), []);
+        assert.deepEqual(store.chat('87654321'), []);
+        for (const id of ['a', 'b', 'c']) assert.equal(store.addChatMessage('12345678', { id, text: id }, 2), true);
+        assert.equal(store.addChatMessage('12345678', { id: 'c', text: 'nochmal' }, 2), false);
+        assert.deepEqual(new MeetingStore(file).load().chat('12345678').map(({ text }) => text), ['b', 'c']);
+    });
+});

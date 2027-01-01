@@ -348,8 +348,21 @@ die Schaltflächen nur ihr Symbol; Daraufzeigen mit der Maus nennt den Namen.
 
 Der Chat geht immer an alle. Wer das Meeting verlässt und wiederkommt, bekommt den
 bisherigen Verlauf von den anderen zurück. Auch wer neu dazukommt, sieht, was vorher
-geschrieben wurde (höchstens die letzten 500 Nachrichten). Auf dem Server wird nichts
-gespeichert: Haben alle das Meeting verlassen, ist der Chat weg.
+geschrieben wurde (höchstens die letzten 500 Nachrichten). Bei Meetings mit Zeitraum wird
+auf dem Server nichts gespeichert: Haben alle das Meeting verlassen, ist der Chat weg.
+
+**Vorabchat bei permanenten Meetings:** Ein permanentes Meeting hat einen Chat, der bleibt.
+Er steht schon auf der Einstiegsseite, am Computer rechts neben der Karte mit Name und
+Zahl, am Handy darunter. Wer den Link oder die Zahl hat, liest dort, was geschrieben wurde,
+und hinterlässt selbst eine Nachricht, ohne dem Meeting beizutreten und ohne dass jemand
+darin ist. Dazu muss nur der Name eingetragen sein. Im Meeting ist es derselbe Chat: Das
+vorab Geschriebene steht schon da, und was im Meeting geschrieben wird, bleibt danach auf
+der Einstiegsseite stehen. Wer gerade im Meeting ist, sieht eine draußen geschriebene
+Nachricht sofort; die Einstiegsseite holt Neues alle 15 Sekunden. In der Verwaltung steht
+bei dem Meeting, wie viele Nachrichten es gibt und von wem und wann die letzte kam.
+
+Diese Nachrichten liegen auf dem Server, die neuesten 500 je Meeting. Lesen kann sie jeder,
+der die Meeting-Zahl kennt. „Beenden" in der Verwaltung löscht sie.
 
 **Allein im Raum:** Bis jemand dazukommt, steht unter dem Bild „Du bist noch allein im
 Raum. Andere treten mit diesem Link bei:". „Link kopieren" legt den Einladungslink in die
@@ -601,6 +614,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert. Eine Ausnahme: Wer vor dem Anfang eines Meetings anklopft, wird bei diesem Meeting festgehalten – höchstens zehn Namen mit erster und letzter Uhrzeit und Zahl der Versuche, dazu die Gesamtzahl der Versuche. Sichtbar nur in der Verwaltung und im Protokoll, weg mit dem Meeting | `EARLY_VISITOR_LIMIT` in `server/meetings.js` (`recordEarlyVisit`) |
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht. Der Verlauf liegt nur in den Browsern der Anwesenden; wer dazu- oder zurückkommt, bekommt von ihnen die letzten 500 Nachrichten. Weg, sobald alle gegangen sind | `src/client/chat.js` |
+| Chat permanenter Meetings (Vorabchat) | bis 500 Zeichen je Nachricht, die neuesten 500 Nachrichten bleiben auf dem Server, bis das Meeting beendet wird. Je Minute und Adresse 60-mal lesen und 30-mal schreiben; falsche Zahlen zählen wie beim Beitritt | `chatTextMaxLength`, `chatMaxMessages` in `server/config.js`, `findChatMeeting` in `server/app.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
 | Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
@@ -1298,8 +1312,11 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
 - Gespeichert werden nur Zahl, Titel, Zeitraum und Zeitstempel eines Meetings – und, auf
   Wunsch der Verwaltung seit dem 13.12.2026, wer vor seinem Anfang anklopfte: höchstens
   zehn Namen je Meeting mit Uhrzeiten, in derselben Datei, so lange wie das Meeting
-  (spätestens 30 Tage nach seinem Ende). Namen der Teilnehmer im Meeting, Chat, Ton und
-  Bild werden nicht gespeichert.
+  (spätestens 30 Tage nach seinem Ende). Bei permanenten Meetings kommt der Chat dazu
+  (Name, Text und Uhrzeit, unverschlüsselt in derselben Datei), bis die Verwaltung das
+  Meeting beendet. Wer die Meeting-Zahl kennt, kann ihn lesen und unter jedem Namen darin
+  schreiben, wie im Meeting selbst. Namen der Teilnehmer, der Chat von Meetings mit
+  Zeitraum, Ton und Bild werden nicht gespeichert.
 - **Die Zustandsprüfung der Einstiegsseite ist öffentlich** (der Punkt am Feld mit der
   Zahl): Zu einer Zahl sagt sie, ob es ein Meeting gibt und von wann bis
   wann es gilt – nichts, was ein Beitrittsversuch nicht auch sagte. Titel und die Namen

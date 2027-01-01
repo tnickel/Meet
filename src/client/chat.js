@@ -5,7 +5,8 @@ export const CHAT_TOPIC = 'chat';
 export const CHAT_MAX_LENGTH = 500;
 // Der Verlauf: Kein Server hebt ihn auf, er lebt bei denen, die im Meeting sind. Wer dazu-
 // oder zurückkommt, fragt danach, und die anderen schicken, was sie haben. So ist er erst
-// weg, wenn alle gegangen sind
+// weg, wenn alle gegangen sind. Ausnahme: Den Chat permanenter Meetings speichert der Server
+// (/api/meetings/<Zahl>/chat), er ist schon vor dem Beitritt da (Vorabchat)
 export const CHAT_HISTORY_TOPIC = 'chat-verlauf';
 // So viele Nachrichten gehen höchstens an jemanden, der dazukommt (die neuesten)
 export const CHAT_HISTORY_MAX = 500;
@@ -26,13 +27,16 @@ const encode = (message) => new TextEncoder().encode(JSON.stringify(message));
 // mehrere den Verlauf schicken. Alles andere als eine Kennung gilt als keine
 const cleanId = (raw) => (typeof raw === 'string' && /^[\w-]{1,80}$/.test(raw) ? raw : null);
 
+const cleanName = (raw) => (typeof raw === 'string' ? [...raw.trim()].slice(0, NAME_MAX_LENGTH).join('') : '');
+
 // Das Paket einer Nachricht: {"t":"chat","id":"…","text":"…"} in UTF-8
 export function encodeChatMessage(text, id) {
     return encode({ t: CHAT_TOPIC, id, text });
 }
 
 // Liest ein empfangenes Paket. Liefert null für alles, was keine Chatnachricht ist:
-// kaputtes JSON, ein anderes Thema, kein Text.
+// kaputtes JSON, ein anderes Thema, kein Text. Einen Namen trägt nur, was der Server aus dem
+// Vorabchat weitergibt: Dort gibt es keinen Teilnehmer, der als Absender dabeistünde
 export function decodeChatMessage(payload) {
     let message;
     try {
@@ -41,7 +45,22 @@ export function decodeChatMessage(payload) {
         return null;
     }
     const text = cleanChatText(message?.t === CHAT_TOPIC ? message.text : null);
-    return text ? { id: cleanId(message.id), text } : null;
+    if (!text) return null;
+    const name = cleanName(message.name);
+    return { id: cleanId(message.id), text, ...(name ? { name } : {}) };
+}
+
+// Die Antwort des Servers zum gespeicherten Chat als Nachrichten: { id, name, text, at }.
+// Unbrauchbare Einträge fallen heraus
+export function readStoredChat(data) {
+    if (!Array.isArray(data?.messages)) return [];
+    return data.messages.flatMap((entry) => {
+        const id = cleanId(entry?.id);
+        const text = cleanChatText(entry?.text);
+        if (!id || !text) return [];
+        const at = Number.isFinite(Date.parse(entry.at)) ? entry.at : undefined;
+        return [{ id, name: cleanName(entry.name) || 'Gast', text, ...(at ? { at } : {}) }];
+    });
 }
 
 // Die Frage nach dem Verlauf
@@ -90,13 +109,13 @@ export function decodeChatHistory(payload) {
     const messages = packet.messages.slice(0, CHAT_HISTORY_MAX).flatMap((entry) => {
         const id = cleanId(entry?.id);
         const text = cleanChatText(entry?.text);
-        const name = typeof entry?.name === 'string' ? [...entry.name.trim()].slice(0, NAME_MAX_LENGTH).join('') : '';
-        return id && text ? [{ id, name: name || 'Gast', text }] : [];
+        return id && text ? [{ id, name: cleanName(entry.name) || 'Gast', text }] : [];
     });
     return { after: cleanId(packet.after), messages };
 }
 
-// Die Nachrichten des laufenden Meetings in ihrer Reihenfolge: { id, name, text }
+// Die Nachrichten des laufenden Meetings in ihrer Reihenfolge: { id, name, text }, bei
+// gespeicherten dazu die Uhrzeit (at)
 export function createChatLog() {
     let messages = [];
     const indexOf = (id) => (id ? messages.findIndex((message) => message.id === id) : -1);

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import { LiveKitService, isNotFound } from '../server/livekit.js';
 import { limits } from '../server/config.js';
+import { decodeChatMessage } from '../src/client/chat.js';
 
 const API_KEY = 'devkey';
 // Die Länge ist Mindestvoraussetzung der LiveKit-Bibliothek
@@ -142,5 +143,20 @@ describe('LiveKitService', () => {
         const identities = new Set(Array.from({ length: 1000 }, () => LiveKitService.newIdentity()));
         assert.equal(identities.size, 1000);
         for (const identity of identities) assert.match(identity, /^p_[0-9a-f]{16}$/);
+    });
+});
+
+describe('LiveKitService: Chat in den Raum geben', () => {
+    it('schickt die Nachricht im Format des Browser-Chats; einen leeren Raum lässt das kalt', async () => {
+        const { service } = makeService();
+        const sent = [];
+        service.client.sendData = async (room, data, _kind, options) => sent.push([room, decodeChatMessage(data), options.topic]);
+        await service.sendChat('12345678', { id: 'a-1', name: 'Kira', text: 'Hallo', at: 'x' });
+        assert.deepEqual(sent, [['12345678', { id: 'a-1', text: 'Hallo', name: 'Kira' }, 'chat']]);
+
+        service.client.sendData = async () => {
+            throw Object.assign(new Error('weg'), { code: 'not_found' });
+        };
+        await service.sendChat('12345678', { id: 'a-1', name: 'Kira', text: 'Hallo' });
     });
 });

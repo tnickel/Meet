@@ -59,6 +59,21 @@ export class MeetingStore {
         return meeting;
     }
 
+    // Der gespeicherte Chat eines (permanenten) Meetings: { id, name, text, at }, älteste zuerst
+    chat(code) {
+        const messages = this.meetings.get(code)?.chat;
+        return Array.isArray(messages) ? messages : [];
+    }
+
+    // Hängt eine Nachricht an den Chat an; höchstens `max` bleiben, die neuesten. Liefert
+    // false, wenn es die Nachricht schon gibt (etwa nach einem wiederholten Senden)
+    addChatMessage(code, message, max = Infinity) {
+        const messages = this.chat(code);
+        if (messages.some((known) => known.id === message.id)) return false;
+        this.update(code, { chat: [...messages, message].slice(-max) });
+        return true;
+    }
+
     // Eine Gruppe der Einstellungen, etwa getSetting('siren'). Fehlt sie, ein leeres Objekt
     getSetting(name) {
         return { ...(this.settings[name] || {}) };
