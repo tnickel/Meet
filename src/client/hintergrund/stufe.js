@@ -19,6 +19,20 @@ export const STUFEN = Object.freeze([
 
 export const AUTO = 'auto';
 
+// Die Vorgabe: Robust Video Matting, wenn die Grafikkarte es flüssig schafft, sonst kein Filter
+export const STANDARD = 'standard';
+// Ab wann sie das tut. kurztest (GFLOP/s, siehe unten): Darunter werden die 37 MB gar nicht erst
+// geladen; die kleine AMD-Einheit (175) scheidet so aus. ms: so lange darf danach ein Bild im
+// Mittel höchstens dauern, mit Platz für das Zusammensetzen sind das rund 30 Bilder je Sekunde
+export const STANDARD_GRENZE = Object.freeze({ kurztest: 300, ms: 25 });
+
+// Reicht die Grafikkarte für die Vorgabe? kurztest: null ohne brauchbare Karte; ms: erst bekannt,
+// wenn Robust Video Matting darauf gemessen ist
+export function reichtFuerStandard({ kurztest = null, ms = null } = {}) {
+    if (!(kurztest >= STANDARD_GRENZE.kurztest)) return false;
+    return ms === null || ms <= STANDARD_GRENZE.ms;
+}
+
 // Die fertigen Lösungen aus dem Netz, zum Vergleichen (index.js). Sie gehören nicht zur Leiter
 // der Stufen: Wer eine wählt, bekommt sie, auch wenn sie auf diesem Rechner langsam ist
 export const FERTIGE = Object.freeze(['litematte', 'rvm', 'livekit', 'twilio']);
@@ -29,15 +43,24 @@ export const FERTIGE = Object.freeze(['litematte', 'rvm', 'livekit', 'twilio']);
 // eine zu optimistische Wahl fängt die Anpassung zur Laufzeit auf
 export const KURZTEST_GRENZE = Object.freeze({ 'modnet-gross': 10000, 'modnet-klein': 4000 });
 
-// Erkennt eine fest gewählte Stufe (Vorgabe: DEFAULT_STAGE in ../background.js); sonst 'auto'
+// Erkennt einen gewählten Filter (Vorgabe: DEFAULT_STAGE in ../background.js); sonst 'auto'
 export function parseWunsch(wert) {
-    return wert === 'modnet' || wert === 'mediapipe-fein' || wert === 'mediapipe' || FERTIGE.includes(wert) ? wert : AUTO;
+    return wert === STANDARD || wert === 'modnet' || wert === 'mediapipe-fein' || wert === 'mediapipe' || FERTIGE.includes(wert) ? wert : AUTO;
 }
 
 // Rechnet WebGL2 auf einer echten Grafikkarte? Ohne sie bildet der Browser eine auf dem
 // Prozessor nach; dort wäre das große Modell viel zu langsam. name: wie sie sich meldet
 export function istEchteGrafikkarte(name) {
     return !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(name ?? '');
+}
+
+// Der Name der Grafikkarte, wie ihn der Nutzer kennt, aus der Meldung von WebGL, etwa
+// "ANGLE (AMD, AMD Radeon(TM) Graphics (0x0000164E) Direct3D11 vs_5_0 ps_5_0, D3D11)".
+// null ohne echte Karte
+export function kartenName(meldung) {
+    if (!meldung || !istEchteGrafikkarte(meldung)) return null;
+    const teil = /^ANGLE \([^,]+, (.+)\)$/.exec(meldung)?.[1] ?? meldung;
+    return teil.replace(/^ANGLE Metal Renderer: /, '').split(/ \(0x| Direct3D|, |\/PCIe/)[0].trim().slice(0, 60) || null;
 }
 
 // Die Stufe, mit der begonnen wird. webgl: eine echte Grafikkarte für WebGL2 ist da.

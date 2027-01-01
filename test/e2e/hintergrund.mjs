@@ -300,7 +300,7 @@ export async function run({ env, t, check }) {
     check('Feineinstellung: die Stufe „Fein" lässt sich im laufenden Bild wählen und rechnet ohne Fehler', umgeschaltet.stufe === 'mediapipe-fein' && umgeschaltet.fehler === vorher.fehler, JSON.stringify(umgeschaltet));
     // ─── Fertige Lösungen ───
     // Jede lässt sich im laufenden Bild wählen, rechnet selbst und lässt den Raum nicht durch
-    const fertige = JSON.parse(await a.evaluate(`JSON.stringify([...document.querySelectorAll('#hintergrund-stufe optgroup:last-child option')].map((option) => option.value))`));
+    const fertige = JSON.parse(await a.evaluate(`JSON.stringify([...document.querySelectorAll('#hintergrund-stufe optgroup[label="Fertige Lösungen"] option')].map((option) => option.value))`));
     check('Feineinstellung: bietet fertige Lösungen zum Vergleichen an', fertige.length >= 4, fertige.join());
     for (const wert of fertige) {
         await stufeWaehlen(wert);
@@ -450,4 +450,34 @@ export async function run({ env, t, check }) {
     check('Ohne: die Schaltfläche zeigt keinen aktiven Hintergrund', (await backgroundPressed(a)) === 'false');
 
     await a.click('#hintergrund-close');
+
+    // ─── Standardfilter ohne brauchbare Grafikkarte ───
+    // Emil hat beim letzten Mal den Weichzeichner gewählt und keinen Filter von Hand. Sein Browser
+    // bietet keine Grafikkarte an: Dann läuft kein Hintergrund, und er muss es gleich erfahren, denn
+    // die anderen sehen seinen echten Raum
+    const emil = await t.open('Emil', {
+        url: `${env.baseUrl}/${meeting.code}`,
+        init: `Object.defineProperty(Navigator.prototype, 'gpu', { configurable: true, get: () => undefined }); localStorage.setItem('meet:hintergrund', '{"typ":"weichzeichner"}');`,
+    });
+    const e = emil.page;
+    await e.evaluate(`localStorage.removeItem('meet:hintergrund-stufe')`);
+    await e.type('#name-input', 'Emil');
+    await e.click('#join-button');
+    await inRoom(e);
+    await e.waitFor(`/echten Raum/.test(document.getElementById('banner').textContent) && !document.getElementById('banner').hidden`, { label: 'Hinweis auf die fehlende Grafikkarte', timeout: 30_000 });
+    check('Standardfilter ohne Grafikkarte: beim Beitritt sagt ein Hinweis, dass der echte Raum zu sehen ist', (await backgroundPressed(e)) === 'false', await e.evaluate(`document.getElementById('banner').textContent`));
+    if (process.env.MEET_BILD) await e.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-schwach-beitritt.png'));
+    await e.evaluate(`[...document.querySelectorAll('#banner button')].find((el) => el.textContent === 'Filter wählen').click()`);
+    await e.waitFor(`document.getElementById('hintergrund-dialog').open && document.querySelectorAll('#hintergrund-grid .hintergrund-wahl').length > 3`, { label: '„Filter wählen" öffnet die Auswahl' });
+    const schwach = JSON.parse(await e.evaluate(`JSON.stringify({ filter: document.getElementById('hintergrund-stufe').value, hinweis: document.getElementById('hintergrund-stufe-hinweis').textContent })`));
+    check('Standardfilter ohne Grafikkarte: im Fenster steht, warum er aus ist, „Ohne" ist gewählt', schwach.filter === 'standard' && /^Aus: .*LiteMatte/.test(schwach.hinweis) && (await chosen(e, 'Ohne')) === 'true', JSON.stringify(schwach));
+    await choose(e, 'Studio');
+    await e.waitFor(`!document.getElementById('hintergrund-message').hidden`, { label: 'Hinweis im Fenster', timeout: 30_000 });
+    check('Standardfilter ohne Grafikkarte: auch eine neue Wahl bleibt aus, mit Hinweis im Fenster', /echten Raum/.test(await e.evaluate(`document.getElementById('hintergrund-message').textContent`)) && (await chosen(e, 'Ohne')) === 'true');
+    if (process.env.MEET_BILD) await e.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-schwach-fenster.png'));
+    await e.evaluate(`(() => { const wahl = document.getElementById('hintergrund-stufe'); wahl.value = 'litematte'; wahl.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await e.waitFor(`window.__meetHintergrund?.stufe === 'litematte' && window.__meetHintergrund.bilder > 3`, { label: 'LiteMatte rechnet bei Emil', timeout: 60_000 });
+    await settled(e, 'Studio');
+    check('Standardfilter ohne Grafikkarte: mit einem anderen Filter kommt der gewünschte Hintergrund', (await backgroundPressed(e)) === 'true' && (await e.evaluate(`document.getElementById('hintergrund-message').hidden`)) === true);
+    await t.close(emil);
 }

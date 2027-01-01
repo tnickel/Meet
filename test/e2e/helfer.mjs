@@ -91,12 +91,13 @@ export class Troupe {
     }
 
     // Öffnet die Einstiegsseite für ein Meeting, ohne beizutreten. hue: Farbton des
-    // Hintergrunds im Kunstbild, pattern: dessen feines Muster (siehe browser.mjs)
-    async open(name, { url, phone = false, width, height, hue, pattern } = {}) {
+    // Hintergrunds im Kunstbild, pattern: dessen feines Muster, init: Programm, das vor dem
+    // Seitenprogramm läuft (siehe browser.mjs)
+    async open(name, { url, phone = false, width, height, hue, pattern, init } = {}) {
         const browser = await Browser.start(this.nextPort++, name);
         // pattern gehört zum Kunstbild, nicht zum Tab: es geht nicht an browser.open
         const { pattern: defaultPattern, ...tabOptions } = this.pageOptions;
-        const page = await browser.open(url ?? `${this.env.baseUrl}/`, { phone, width, height, ...tabOptions });
+        const page = await browser.open(url ?? `${this.env.baseUrl}/`, { phone, width, height, ...tabOptions, ...(init ? { init } : {}) });
         page.autoAcceptDialogs = true;
         const member = { browser, page };
         this.members.push(member);

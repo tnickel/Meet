@@ -3,10 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { AUTO, FERTIGE, KURZTEST_GRENZE, STUFEN, createAnpassung, createUeberbrueckung, istEchteGrafikkarte, modnetGroesse, parseWunsch, reglerWerte, waehleStufe } from '../src/client/hintergrund/stufe.js';
-import { nachTensor } from '../src/client/hintergrund/modnet.js';
+import { AUTO, FERTIGE, KURZTEST_GRENZE, STANDARD, STANDARD_GRENZE, STUFEN, createAnpassung, createUeberbrueckung, istEchteGrafikkarte, kartenName, modnetGroesse, parseWunsch, reglerWerte, reichtFuerStandard, waehleStufe } from '../src/client/hintergrund/stufe.js';
+import { mitte, nachTensor } from '../src/client/hintergrund/modnet.js';
 import { GANZES_BILD, istZuGross, naechsterAusschnitt, personenKasten, saeubern } from '../src/client/hintergrund/mediapipe.js';
-import { STAGES, parseTuning } from '../src/client/background.js';
+import { DEFAULT_STAGE, STAGES, parseTuning } from '../src/client/background.js';
 import { rootDir } from '../server/config.js';
 import { startTestServer } from './helpers.js';
 
@@ -69,9 +69,31 @@ describe('Stufen der Hintergrund-Erkennung', () => {
     it('jeder Filter der Auswahl kommt in der Erkennung an, die fertigen Lösungen sind in beiden dieselben', () => {
         for (const { value } of STAGES) assert.equal(parseWunsch(value), value);
         assert.deepEqual(
-            STAGES.filter(({ fertig }) => fertig).map(({ value }) => value),
+            STAGES.filter(({ value, fertig }) => fertig && value !== STANDARD).map(({ value }) => value),
             [...FERTIGE],
         );
+        assert.equal(DEFAULT_STAGE, STANDARD);
+    });
+
+    it('der Standard braucht eine Grafikkarte, die Robust Video Matting flüssig schafft', () => {
+        const { kurztest, ms } = STANDARD_GRENZE;
+        // Ohne Karte, mit einer nachgebildeten, mit der kleinen AMD-Einheit: schon vor dem Laden nein
+        for (const wert of [null, undefined, 0, 8, 175, kurztest - 1]) assert.equal(reichtFuerStandard({ kurztest: wert }), false, String(wert));
+        assert.equal(reichtFuerStandard(), false);
+        assert.equal(reichtFuerStandard({ kurztest }), true);
+        // Die RTX 4070
+        assert.equal(reichtFuerStandard({ kurztest: 22500, ms: 8 }), true);
+        assert.equal(reichtFuerStandard({ kurztest: 22500, ms }), true);
+        assert.equal(reichtFuerStandard({ kurztest: 22500, ms: ms + 1 }), false);
+    });
+
+    it('der Name der Grafikkarte ohne das Beiwerk von WebGL', () => {
+        assert.equal(kartenName('ANGLE (AMD, AMD Radeon(TM) Graphics (0x0000164E) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'AMD Radeon(TM) Graphics');
+        assert.equal(kartenName('ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'NVIDIA GeForce RTX 4070');
+        assert.equal(kartenName('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)'), 'Apple M2');
+        assert.equal(kartenName('ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)'), 'Mesa Intel(R) UHD Graphics 620 (KBL GT2)');
+        assert.equal(kartenName('Adreno (TM) 740'), 'Adreno (TM) 740');
+        for (const wert of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', '', null, undefined]) assert.equal(kartenName(wert), null);
     });
 });
 
@@ -209,6 +231,11 @@ describe('Eingabe für MODNet', () => {
         assert.deepEqual(Array.from(daten.slice(0, 4)), [-1, 1, 1, -1], 'Rot-Ebene');
         assert.deepEqual(Array.from(daten.slice(4, 8)), [-1, 1, -1, 1], 'Grün-Ebene');
         assert.deepEqual(Array.from(daten.slice(8, 12)), [-1, 1, -1, -1], 'Blau-Ebene');
+    });
+
+    it('die Mitte der Messwerte lässt Ausreißer nicht zählen', () => {
+        assert.equal(mitte([9, 8, 200, 7, 10]), 9);
+        assert.equal(mitte([600]), 600);
     });
 
     it('für Robust Video Matting reichen die Werte von 0 bis 1', () => {

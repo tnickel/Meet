@@ -11,7 +11,7 @@ import { createRefinement } from './verfeinerung.js';
 import { createModnet } from './modnet.js';
 import { createMediaPipe } from './mediapipe.js';
 import { messeGrafikkarte } from './kurztest.js';
-import { STUFEN, AUTO, parseWunsch, istEchteGrafikkarte, waehleStufe, modnetGroesse, reglerWerte, createAnpassung, createUeberbrueckung } from './stufe.js';
+import { STUFEN, AUTO, STANDARD, kartenName, parseWunsch, istEchteGrafikkarte, reichtFuerStandard, waehleStufe, modnetGroesse, reglerWerte, createAnpassung, createUeberbrueckung } from './stufe.js';
 
 // So viele Bilder lang wird ein Aussetzer höchstens überbrückt (bei „Umriss festhalten" 100 %)
 const UEBERBRUECKEN = 20;
@@ -142,32 +142,49 @@ export class HintergrundTransformer {
     // Wählt die Stufe und lädt ihren Motor
     async motorLaden() {
         const wunsch = leseWunsch();
-        const fertige = this.fertige[wunsch];
+        // „Standard" ist Robust Video Matting, aber nur, wenn die Grafikkarte reicht
+        const name = wunsch === STANDARD ? 'rvm' : wunsch;
+        const fertige = this.fertige[name];
         this.info.wunsch = wunsch;
         this.info.ersatz = false;
         this.fest = wunsch !== AUTO;
+        const auskunft = this.gl.getExtension('WEBGL_debug_renderer_info');
+        const meldung = this.gl.getParameter(auskunft ? auskunft.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER);
         // Nur MODNet und Robust Video Matting rechnen über WebGPU; für die anderen wird die
         // Grafikkarte gar nicht erst geweckt
-        this.karte = [AUTO, 'modnet', 'rvm'].includes(wunsch) ? await grafikkarteMessen() : null;
+        this.karte = [AUTO, 'modnet', 'rvm'].includes(name) ? await grafikkarteMessen() : null;
         this.info.kurztest = this.karte?.kurztest ?? null;
         if (fertige) {
             this.wechselt = true;
             try {
-                await this.motorEinsetzen(await fertige(this.karte ?? {}), { name: wunsch, motor: wunsch });
+                const motor = wunsch === STANDARD ? await this.standardLaden(fertige) : await fertige(this.karte ?? {});
+                if (!motor) throw Object.assign(new Error('Die Grafikkarte reicht für den Standardfilter nicht.'), { zuSchwach: true, karte: kartenName(meldung) });
+                await this.motorEinsetzen(motor, { name, motor: name });
                 return;
             } catch (fehler) {
-                // Dann rechnet die kleine Stufe: Ohne Motor ginge das rohe Kamerabild hinaus
-                console.error(`Meet: Die fertige Lösung ${wunsch} ließ sich nicht laden.`, fehler);
+                // Der Aufrufer nimmt den Filter ab und sagt es (background.js)
+                if (fehler.zuSchwach) throw fehler;
+                // Sonst rechnet die kleine Stufe: Ohne Motor ginge das rohe Kamerabild hinaus
+                console.error(`Meet: Die fertige Lösung ${name} ließ sich nicht laden.`, fehler);
                 this.info.ersatz = true;
             } finally {
                 this.wechselt = false;
             }
         }
-        const auskunft = this.gl.getExtension('WEBGL_debug_renderer_info');
-        const webgl = istEchteGrafikkarte(this.gl.getParameter(auskunft ? auskunft.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER));
+        const webgl = istEchteGrafikkarte(meldung);
         this.stufe = this.info.ersatz ? STUFEN.length - 1 : waehleStufe({ webgpu: Boolean(this.karte), webgl, kurztest: this.karte?.kurztest ?? 0, wunsch });
         this.fehlerFolge = 0;
         await this.motorWechseln();
+    }
+
+    // Lädt Robust Video Matting, wenn es auf dieser Grafikkarte flüssig läuft, sonst null. Das
+    // Ergebnis gilt für die Seite: Ein zweiter Versuch misst eine zu schwache Karte nicht noch einmal
+    async standardLaden(laden) {
+        const karte = this.karte;
+        if (!karte || karte.reicht === false || !reichtFuerStandard({ kurztest: karte.kurztest })) return null;
+        const motor = await laden({ ...karte, reicht: (ms) => reichtFuerStandard({ kurztest: karte.kurztest, ms }) });
+        karte.reicht = Boolean(motor);
+        return motor;
     }
 
     // Lädt den Motor der aktuellen Stufe; klappt das nicht, kommt die nächste Stufe dran

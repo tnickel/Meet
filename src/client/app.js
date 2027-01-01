@@ -1428,6 +1428,16 @@ const hintergrund = createBackgroundManager({
             }
         },
         error: (text) => (hintergrundDialog.open ? showHintergrundError(text) : showBanner(text)),
+        // Die Grafikkarte reicht für den Standardfilter nicht, es läuft also keiner. Das darf niemandem
+        // entgehen, der einen Hintergrund gewählt hat: Die anderen sehen den echten Raum
+        weak: ({ karte }) => {
+            const text = `Dein Hintergrund ist aus, die anderen sehen deinen echten Raum: ${karte ? `Die Grafikkarte „${karte}" ist für den Standardfilter zu schwach.` : 'Für den Standardfilter fehlt eine Grafikkarte.'}`;
+            if (hintergrundDialog.open) showHintergrundError(`${text} Wähle oben einen anderen Filter, etwa „LiteMatte".`);
+            else showBanner(text, { label: 'Filter wählen', onClick: openHintergrund }, BANNER_HINTERGRUND);
+            renderHintergrundGrid();
+            syncHintergrund();
+            syncHintergrundRegler();
+        },
         failure: (error) => console.error('Hintergrund:', error),
     },
 });
@@ -1452,6 +1462,7 @@ function hintergrundFilter() {
 for (const button of [$('#hintergrund-close'), $('#hintergrund-fertig')]) button.addEventListener('click', () => hintergrundDialog.close());
 
 async function openHintergrund() {
+    if (hintergrundDialog.open) return;
     hintergrundDialog.showModal();
     renderHintergrundGrid();
     syncHintergrundRegler();
@@ -1594,9 +1605,11 @@ const hintergrundRegler = TUNING.map(({ id, name, min, max, unit, hint }) => {
     return { id, unit, field, input, output };
 });
 $('#hintergrund-regler').append(...hintergrundRegler.map(({ field }) => field));
-for (const [label, fertig] of [['Eigene Erkennung', false], ['Fertige Lösungen', true]]) {
+// Zuerst der Standard, darunter die Filter, die man von Hand wählt
+hintergrundStufe.append(...STAGES.filter(({ value }) => value === DEFAULT_STAGE).map(({ value, name }) => new Option(name, value)));
+for (const [label, fertig] of [['Fertige Lösungen', true], ['Eigene Erkennung', false]]) {
     const gruppe = Object.assign(document.createElement('optgroup'), { label });
-    gruppe.append(...STAGES.filter((stage) => Boolean(stage.fertig) === fertig).map(({ value, name }) => new Option(name, value)));
+    gruppe.append(...STAGES.filter((stage) => stage.value !== DEFAULT_STAGE && Boolean(stage.fertig) === fertig).map(({ value, name }) => new Option(name, value)));
     hintergrundStufe.append(gruppe);
 }
 
@@ -1610,8 +1623,19 @@ function syncHintergrundRegler() {
         field.classList.toggle('aus', input.disabled);
     }
     hintergrundStufe.value = hintergrund.stage;
-    $('#hintergrund-stufe-hinweis').textContent = hintergrund.choice.typ === 'aus' ? `${hint} Wirkt, sobald du unten einen Hintergrund wählst.` : hint;
+    $('#hintergrund-stufe-hinweis').textContent = hintergrundHinweis(hint);
     $('#hintergrund-regler-hinweis').textContent = fertig ? 'Die grauen Regler gelten nur für die eigene Erkennung.' : 'Jede Änderung wirkt sofort und bleibt in diesem Browser gespeichert.';
+}
+
+// Der Satz unter dem Filter. Reicht die Grafikkarte für den Standard nicht, steht da, was hilft:
+// Auf Rechnern mit zwei Karten nimmt Chrome unter Windows von sich aus die kleine (gemessen am
+// 14.12.2026), und eine Webseite kann das nicht ändern
+function hintergrundHinweis(hint) {
+    if (!hintergrund.tooWeak) return hintergrund.choice.typ === 'aus' ? `${hint} Wirkt, sobald du unten einen Hintergrund wählst.` : hint;
+    const { karte } = hintergrund.tooWeak;
+    const grund = karte ? `Aus: „${karte}" ist dafür zu schwach.` : 'Aus: Der Browser findet keine passende Grafikkarte.';
+    const windows = /Windows/.test(navigator.userAgent) ? ' Hat dein Rechner noch eine stärkere? Dann in Windows unter System, Bildschirm, Grafik den Browser auf „Hohe Leistung" stellen und neu starten.' : '';
+    return `${grund} Andere Filter laufen trotzdem, etwa „LiteMatte".${windows}`;
 }
 
 // Zeigt das eigene Bild und einmal je Sekunde, was die Erkennung gerade leistet
@@ -1659,13 +1683,18 @@ hintergrundFein.addEventListener('toggle', () => {
 hintergrundDialog.addEventListener('close', stopHintergrundBild);
 hintergrundStufe.addEventListener('change', async () => {
     // Gleich das eigene Bild zeigen, damit man sieht, was der Filter bewirkt
-    if (hintergrund.choice.typ !== 'aus') hintergrundFein.open = true;
+    if (hintergrund.choice.typ !== 'aus' || hintergrund.tooWeak) hintergrundFein.open = true;
     await hintergrund.setStage(hintergrundStufe.value);
+    // War der Hintergrund aus, weil die Grafikkarte nicht reichte, ist er jetzt wieder an
+    renderHintergrundGrid();
+    syncHintergrund();
     syncHintergrundRegler();
 });
 $('#hintergrund-vorgabe').addEventListener('click', async () => {
     hintergrund.setTuning(null);
     if (hintergrund.stage !== DEFAULT_STAGE) await hintergrund.setStage(null);
+    renderHintergrundGrid();
+    syncHintergrund();
     syncHintergrundRegler();
 });
 // Die Werte samt dem, was gerade rechnet: zum Weitergeben, wenn eine gute Einstellung gefunden ist

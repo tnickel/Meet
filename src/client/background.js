@@ -16,18 +16,20 @@ export const STAGE_KEY = 'meet:hintergrund-stufe';
 // eigenen Erkennung, fertig: eine fertige Lösung aus dem Netz (src/client/hintergrund/index.js);
 // für sie gelten die Regler nicht, nur die Stärke des Weichzeichners (außer bei immerGleichWeich)
 export const STAGES = Object.freeze([
+    Object.freeze({ value: 'standard', name: 'Standard (Robust Video Matting)', mb: 37, fertig: true, hint: 'Robust Video Matting, wenn die Grafikkarte es flüssig schafft, sonst kein Hintergrund.' }),
     Object.freeze({ value: 'auto', name: 'Automatisch', mb: '11 bis 49', hint: 'Misst, was dieser Rechner schafft, und wählt danach eine der drei Stufen.' }),
     Object.freeze({ value: 'modnet', name: 'Stark (schnelle Grafikkarte)', mb: 49, hint: 'Feine Haare und Kanten, nur mit schneller Grafikkarte flüssig.' }),
     Object.freeze({ value: 'mediapipe-fein', name: 'Fein (jede Grafikkarte)', mb: 26, hint: 'Saubere Umrisse, läuft auf jeder echten Grafikkarte.' }),
-    Object.freeze({ value: 'mediapipe', name: 'Klein (ohne Grafikkarte)', mb: 11, hint: 'Läuft überall. Die Vorgabe.' }),
+    Object.freeze({ value: 'mediapipe', name: 'Klein (ohne Grafikkarte)', mb: 11, hint: 'Läuft überall.' }),
     Object.freeze({ value: 'litematte', name: 'LiteMatte', mb: 5, fertig: true, immerGleichWeich: true, hint: 'Von 2026, klein und schnell, rechnet auf dem Prozessor. Der Weichzeichner ist immer gleich stark.' }),
-    Object.freeze({ value: 'rvm', name: 'Robust Video Matting', mb: 37, fertig: true, hint: 'Von ByteDance, für Videos gebaut. Braucht eine gute Grafikkarte, sonst ruckelt es.' }),
+    Object.freeze({ value: 'rvm', name: 'Robust Video Matting', mb: 37, fertig: true, hint: 'Wie der Standard, rechnet aber auch auf einer schwachen Grafikkarte. Dort ruckelt es.' }),
     Object.freeze({ value: 'livekit', name: 'LiveKit', mb: 11, fertig: true, hint: 'Der Filter, den der Meeting-Server selbst mitbringt.' }),
     Object.freeze({ value: 'twilio', name: 'Twilio', mb: 3, fertig: true, hint: 'Aus der Videotelefonie von Twilio, rechnet auf dem Prozessor.' }),
 ]);
-// Gilt, solange niemand eine andere Stufe wählt. Diese und die Vorgaben der Regler sind
-// am 01.01.2027 im Meeting ausprobiert und so festgelegt worden
-export const DEFAULT_STAGE = 'mediapipe';
+// Gilt, solange niemand einen anderen Filter wählt: Robust Video Matting auf einer Grafikkarte, die
+// reicht (STANDARD_GRENZE in src/client/hintergrund/stufe.js), sonst kein Hintergrund. So am
+// 01.01.2027 festgelegt, ebenso die Vorgaben der Regler für die eigene Erkennung
+export const DEFAULT_STAGE = 'standard';
 // Die Regler der Feineinstellung. Was ein Wert in der Erkennung bewirkt: reglerWerte in
 // src/client/hintergrund/stufe.js
 export const TUNING = Object.freeze(
@@ -206,6 +208,9 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
     let catalog = null;
     // { track, processor } der eingerichteten Erkennung
     let active = null;
+    // Reicht die Grafikkarte für den Standardfilter nicht, gilt „aus". Hier steht dann, welcher
+    // Hintergrund gewünscht war und auf welcher Karte: { choice, karte }
+    let tooWeak = null;
     let queue = Promise.resolve();
     let modulePromise = null;
 
@@ -252,6 +257,15 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         }
     };
 
+    // Die Grafikkarte reicht nicht: kein Hintergrund. Gespeichert bleibt der Wunsch, damit die Person
+    // es bei jedem Beitritt erfährt, bis sie einen anderen Filter oder „Ohne" wählt
+    const giveUp = async (error) => {
+        tooWeak = { choice, karte: error.karte ?? null };
+        choice = OFF;
+        await release();
+        report('weak', tooWeak);
+    };
+
     const apply = () =>
         run(async () => {
             const track = getCameraTrack();
@@ -289,6 +303,10 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
                 }
                 return true;
             } catch (error) {
+                if (error?.zuSchwach) {
+                    await giveUp(error);
+                    return false;
+                }
                 report('error', 'Der Hintergrund konnte nicht geladen werden.');
                 report('failure', error);
                 // Der bisherige Hintergrund soll nicht heimlich weiterlaufen
@@ -313,6 +331,10 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         get isApplied() {
             return Boolean(active);
         },
+        // Gesetzt, wenn der gewünschte Hintergrund aus ist, weil die Grafikkarte nicht reicht
+        get tooWeak() {
+            return tooWeak;
+        },
         // Die Werte der Regler; sie gelten sofort, auch für die laufende Erkennung
         get tuning() {
             return tuning;
@@ -326,10 +348,12 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         get stage() {
             return readStage(storage);
         },
-        // Legt die Stufe fest ('auto' für die Wahl nach Messung, null für die Vorgabe). Liefert
-        // false, wenn sie sich nicht merken oder nicht laden ließ
-        setStage: (value) =>
-            run(async () => {
+        // Legt den Filter fest ('auto' für die Wahl nach Messung, null für die Vorgabe). Liefert
+        // false, wenn er sich nicht merken oder nicht laden ließ. War der Hintergrund aus, weil die
+        // Grafikkarte für den Standard nicht reicht, kommt er mit dem neuen Filter zurück
+        async setStage(value) {
+            const wanted = tooWeak?.choice;
+            const saved = await run(async () => {
                 const own = value !== DEFAULT_STAGE && STAGES.some((stage) => stage.value === value);
                 report('busy', true);
                 try {
@@ -338,17 +362,24 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
                     await active?.processor.reloadStage?.();
                     return true;
                 } catch (error) {
+                    if (error?.zuSchwach) {
+                        await giveUp(error);
+                        return false;
+                    }
                     report('error', 'Dieser Filter konnte nicht geladen werden.');
                     report('failure', error);
                     return false;
                 } finally {
                     report('busy', false);
                 }
-            }),
+            });
+            return saved && wanted ? this.select(wanted) : saved;
+        },
         // Liefert false, wenn der Hintergrund nicht eingerichtet werden konnte; die
         // Wahl steht dann wieder auf "aus"
         async select(next) {
             choice = parseChoice(next);
+            tooWeak = null;
             writeChoice(storage, choice);
             if (await apply()) return true;
             choice = OFF;
@@ -365,6 +396,10 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         // Nach dem Verlassen des Meetings: die Kamera gibt es nicht mehr
         reset() {
             active = null;
+            // Beim nächsten Beitritt gilt wieder der gewünschte Hintergrund, oder es heißt wieder, dass
+            // die Grafikkarte nicht reicht
+            if (tooWeak) choice = tooWeak.choice;
+            tooWeak = null;
         },
         loadCatalog: getCatalog,
         // Speichert ein gewähltes Bild und liefert es als Adresse

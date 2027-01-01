@@ -54,6 +54,7 @@ function createCamera() {
             calls.push('setzen');
             await next.ready;
             if (next.fails) throw new Error('WebAssembly nicht erlaubt');
+            if (next.weak()) throw Object.assign(new Error('zu schwach'), { zuSchwach: true, karte: 'AMD Radeon(TM) Graphics' });
             processor = next;
         },
         async stopProcessor() {
@@ -64,13 +65,15 @@ function createCamera() {
 }
 
 // Statt des großen Moduls: eine Erkennung, die nur die Aufrufe zählt
-function createModule() {
+// weak(): Reicht die Grafikkarte für den gewählten Filter nicht?
+function createModule(weak = () => false) {
     const created = [];
     return {
         created,
         createBackgroundProcessor(options) {
             const processor = {
                 options,
+                weak,
                 switches: [],
                 ready: Promise.resolve(),
                 fails: false,
@@ -84,6 +87,7 @@ function createModule() {
                 reloads: 0,
                 async reloadStage() {
                     this.reloads += 1;
+                    if (weak()) throw Object.assign(new Error('zu schwach'), { zuSchwach: true, karte: 'AMD Radeon(TM) Graphics' });
                 },
             };
             created.push(processor);
@@ -92,9 +96,9 @@ function createModule() {
     };
 }
 
-function createSetup({ camera = createCamera(), catalog = [{ id: 'studio', name: 'Studio', datei: 'studio.png' }] } = {}) {
-    const storage = createStorage();
-    const module = createModule();
+// weakCard: Die Grafikkarte reicht für den Standardfilter nicht, für die anderen schon
+function createSetup({ camera = createCamera(), catalog = [{ id: 'studio', name: 'Studio', datei: 'studio.png' }], weakCard = false, storage = createStorage() } = {}) {
+    const module = createModule(() => weakCard && readStage(storage) === 'standard');
     const events = [];
     const manager = createBackgroundManager({
         getCameraTrack: () => camera,
@@ -104,6 +108,7 @@ function createSetup({ camera = createCamera(), catalog = [{ id: 'studio', name:
         notify: {
             busy: (busy) => events.push(busy ? 'beschaeftigt' : 'fertig'),
             error: (text) => events.push(`Fehler: ${text}`),
+            weak: ({ karte }) => events.push(`zu schwach: ${karte}`),
             failure: (error) => events.push(error.message),
         },
     });
@@ -228,7 +233,7 @@ describe('Feineinstellung', () => {
 
     it('die Vorgaben sind die im Meeting ausprobierten Werte', () => {
         assert.deepEqual(presets, { halten: 95, bewegung: 22, person: 70, rand: 0, kante: 80, unschaerfe: 12 });
-        assert.equal(DEFAULT_STAGE, 'mediapipe');
+        assert.equal(DEFAULT_STAGE, 'standard');
         assert.ok(STAGES.some(({ value }) => value === DEFAULT_STAGE));
     });
 
@@ -257,6 +262,55 @@ describe('Feineinstellung', () => {
         storage.setItem(STAGE_KEY, '');
         assert.equal(readStage(storage), DEFAULT_STAGE);
         assert.equal(readStage(null), DEFAULT_STAGE);
+    });
+});
+
+describe('Standardfilter auf einer zu schwachen Grafikkarte', () => {
+    it('ein gespeicherter Hintergrund bleibt aus, und die Person erfährt es bei jedem Beitritt', async () => {
+        const storage = createStorage();
+        writeChoice(storage, BLUR);
+        const { manager, camera, events } = createSetup({ weakCard: true, storage });
+        for (let beitritt = 1; beitritt <= 2; beitritt += 1) {
+            assert.equal(await manager.apply(), false);
+            assert.equal(camera.getProcessor(), null);
+            assert.equal(manager.isApplied, false);
+            assert.deepEqual(manager.choice, OFF);
+            assert.deepEqual(manager.tooWeak, { choice: BLUR, karte: 'AMD Radeon(TM) Graphics' });
+            assert.deepEqual(readChoice(storage), BLUR, 'der Wunsch bleibt gespeichert');
+            assert.equal(events.filter((event) => event === 'zu schwach: AMD Radeon(TM) Graphics').length, beitritt);
+            // Ein zweiter Anlauf im selben Meeting (etwa Kamera aus und an) meldet nichts Neues
+            assert.equal(await manager.apply(), true);
+            assert.equal(events.filter((event) => event.startsWith('zu schwach')).length, beitritt);
+            manager.reset();
+            assert.deepEqual(manager.choice, BLUR);
+        }
+        assert.equal(events.some((event) => event.startsWith('Fehler')), false);
+    });
+
+    it('mit einem anderen Filter kommt der gewünschte Hintergrund zurück', async () => {
+        const { manager, camera, storage } = createSetup({ weakCard: true });
+        assert.equal(await manager.select({ typ: 'bild', id: 'studio' }), false);
+        assert.equal(manager.tooWeak.choice.id, 'studio');
+        assert.equal(await manager.setStage('litematte'), true);
+        assert.equal(manager.tooWeak, null);
+        assert.equal(manager.choice.id, 'studio');
+        assert.equal(readChoice(storage).id, 'studio');
+        assert.notEqual(camera.getProcessor(), null);
+    });
+
+    it('zurück auf den Standard: der laufende Filter geht ab, statt heimlich weiterzulaufen', async () => {
+        const { manager, camera } = createSetup({ weakCard: true });
+        await manager.setStage('litematte');
+        assert.equal(await manager.select(BLUR), true);
+        assert.equal(await manager.setStage(null), false);
+        assert.equal(camera.getProcessor(), null);
+        assert.deepEqual(manager.choice, OFF);
+        assert.deepEqual(manager.tooWeak.choice, BLUR);
+        // „Ohne" von Hand: Der Wunsch ist vergessen, ein anderer Filter bringt nichts zurück
+        await manager.select(OFF);
+        assert.equal(manager.tooWeak, null);
+        await manager.setStage('litematte');
+        assert.equal(camera.getProcessor(), null);
     });
 });
 

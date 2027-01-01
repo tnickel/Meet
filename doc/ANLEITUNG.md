@@ -6,7 +6,7 @@ Zeitraum, und höchstens 20 Personen nehmen teil (bis 0.12.2 waren es 5).
 
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
-mit 418 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
+mit 424 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
 der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, rund 340
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
@@ -150,7 +150,7 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 ### Automatische Tests
 
 ```
-npm test            # 418 Tests von Backend und Browser-Logik, wenige Sekunden
+npm test            # 424 Tests von Backend und Browser-Logik, wenige Sekunden
 npm run test:e2e    # die Bedienung im echten Browser durchgespielt (rund 340 Prüfungen), rund 9 Minuten
 npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
@@ -179,7 +179,7 @@ in der Umgebungsvariablen `CHROME_PATH` hinterlegen).
 |---|---|
 | Einstiegsseite | Zahl eintippen und einfügen, jede Ablehnung mit ihrer Erklärung, die Adressen, den Punkt mit dem Zustand des Meetings (grün, rot mit Anfangszeit, grau), den Wechsel auf grün von selbst, die Begrenzung bei zu vielen verschiedenen Zahlen, das Laden über eine gedrosselte Leitung (gesperrte Schaltfläche, kein Neuladen durch Enter, das Getippte bleibt) |
 | Meeting-Raum | Ton und Bild in beide Richtungen, Mikrofon und Kamera aus und an, Bildschirm teilen mit Ton (beenden per Schaltfläche und über die Browser-Leiste), Vollbild des geteilten Bilds, Chat, Tastaturkürzel, die Rückfrage vor dem Verlassen, den Hinweis wenn man allein im Raum ist, Wiederkommen, Seite neu laden. Dazu am Bildschirm ausgerechnet, ob weiße Schrift auf den Schaltflächen lesbar ist (mindestens 4,5 : 1) |
-| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? Dazu die Erkennung selbst: Welche Stufe sie rechnet, wie lange sie je Bild braucht, und dass sie beim Versagen das Kamerabild nicht weiterreicht, sondern ein Hinweisband zeigt |
+| Geräte und Hintergrund | Gerätefenster und die Mikrofon-Anzeige (still, nimmt auf, ausgeschaltet, kein Mikrofon), verweigerte und nachträglich gegebene Freigabe, Weichzeichner, Hintergrundbilder, eigenes Bild. Gemessen wird an dem Bild, das die anderen empfangen: Wird der Hintergrund weich bzw. ersetzt, bleibt die Person stehen? Dazu die Erkennung selbst: Welche Stufe sie rechnet, wie lange sie je Bild braucht, und dass sie beim Versagen das Kamerabild nicht weiterreicht, sondern ein Hinweisband zeigt. Und der Standardfilter auf einem Rechner ohne Grafikkarte: Hinweis beim Beitritt und im Fenster, Wechsel auf einen anderen Filter |
 | Verbindung | die Verbindungsanzeige in allen vier Farben, Ausfall und Neustart des Meeting-Servers, Wiederbeitritt, das Abbrechen während des Verbindungsaufbaus (es bleibt niemand stumm im Raum), volles Meeting, Beenden durch die Verwaltung, Zeitablauf |
 | Qualitätsstufen | Kamera und geteilter Bildschirm kommen mit mehreren Größen beim Meeting-Server an; ein kleines Fenster bekommt die kleine Stufe, ein großes die große, und der Wechsel unterbricht nichts |
 | Verwaltung | Anmeldung, die Versionsangabe auf der Anmeldung und im Dashboard, anlegen, Link, Belegung, Zeitraum ändern (die Person im Raum sieht das neue Ende), beenden, beendete ausblenden, abmelden und in derselben Seite wieder anmelden, auch in Handygröße; das Kopier-Symbol in jeder Zeile; „Meeting öffnen" und die Zahl als Link; wer vor dem Anfang anklopfte; die Liste im halb breiten Fenster; die Wartezeit nach drei falschen Anmeldungen mit Countdown an der Schaltfläche |
@@ -543,10 +543,24 @@ So funktioniert es: Der Browser der jeweiligen Person erkennt sie vor der Kamera
 ersetzt dahinter alles. Die anderen bekommen nur das fertige Videosignal, ihre Geräte
 haben damit keine Arbeit.
 
-Die Erkennung gibt es in drei Stufen. **Vorgabe ist seit 0.11.0 „Klein"**, auf jedem Rechner. Die
-anderen wählt man unter [Feineinstellung](#feineinstellung) von Hand, oder „Automatisch": Dann
-misst der Browser, was der Rechner schafft, bevor er etwas Großes lädt (ein Kurztest der
-Grafikkarte, wenige Millisekunden):
+**Welcher Filter rechnet:** Oben im Fenster steht „Filter". Vorgabe ist seit 0.14.0 **„Standard
+(Robust Video Matting)"**:
+
+1. Der Browser misst die Grafikkarte mit einem Kurztest, wenige Millisekunden lang. Erst wenn sie
+   ihn besteht, lädt er die rund 37 MB von Robust Video Matting.
+2. Dann rechnet er sieben leere Bilder damit. Braucht eines im Mittel höchstens 25 Millisekunden,
+   läuft der Filter.
+3. Reicht es nicht, oder fehlt die Grafikkarte, läuft **kein** Hintergrund, und **die anderen sehen
+   den echten Raum**. Wer einen Hintergrund gewählt hatte, erfährt das bei jedem Beitritt in einem
+   Hinweisband mit dem Knopf „Filter wählen". Im Fenster steht, welche Karte zu schwach ist und was
+   hilft.
+
+Alle anderen Filter lassen sich auch dann von Hand wählen, etwa „LiteMatte", das nur den Prozessor
+braucht. Der gewünschte Hintergrund kommt damit gleich zurück. Wer schon vor 0.14.0 einen Filter von
+Hand gewählt hatte, behält ihn.
+
+Die eigene Erkennung von Meet gibt es in drei Stufen. Bei „Automatisch" misst der Browser, was der
+Rechner schafft, und wählt eine davon:
 
 | Stufe | Wann bei „Automatisch" | Erkennung | Besonderheiten |
 |---|---|---|---|
@@ -586,7 +600,7 @@ ausprobiert und festgelegt worden:
 
 | Regler | Vorgabe | Wirkung |
 |---|---|---|
-| **Filter** | Klein | legt die Stufe der eigenen Erkennung fest oder wählt eine der [fertigen Lösungen](#fertige-lösungen-zum-vergleichen); „Automatisch" wählt nach Messung. Ein von Hand gewählter Filter schaltet nicht von selbst zurück |
+| **Filter** | Standard | „Standard" nimmt Robust Video Matting, wenn die Grafikkarte reicht, sonst keinen Hintergrund. Sonst legt er die Stufe der eigenen Erkennung fest oder wählt eine der [fertigen Lösungen](#fertige-lösungen-zum-vergleichen); „Automatisch" wählt unter den eigenen Stufen nach Messung. Ein von Hand gewählter Filter schaltet nicht von selbst zurück |
 | **Umriss festhalten** | 95 % | höher: weniger Flimmern; niedriger: der Umriss folgt schneller. Bei 0 % werden auch Aussetzer nicht überbrückt |
 | **Auf Bewegung reagieren** | 22 % | höher: schon kleine Bewegungen führen den Umriss nach |
 | **Im Zweifel zur Person** | 70 % | höher: von der Person fehlt nichts, dafür ist eher ein Stück Raum zu sehen |
@@ -609,7 +623,7 @@ grau; nur die Stärke des Weichzeichners gilt auch für sie (außer bei LiteMatt
 | Filter | Was es ist | Lädt einmalig | Braucht |
 |---|---|---|---|
 | **LiteMatte** (`litematte`) | kleines, neues Modell von discipulab (2026), merkt sich die Maske des vorigen Bilds | rund 5 MB | nur den Prozessor |
-| **Robust Video Matting** (`rvm`) | Modell von ByteDance für Videos, mit Gedächtnis von Bild zu Bild | rund 37 MB | eine gute Grafikkarte mit WebGPU; ohne sie rechnet der Prozessor, und es ruckelt. In der Anzeige steht, was von beiden rechnet |
+| **Robust Video Matting** (`rvm`) | Modell von ByteDance für Videos, mit Gedächtnis von Bild zu Bild | rund 37 MB | eine gute Grafikkarte mit WebGPU. Als „Standard" läuft es nur auf einer, die reicht; hier von Hand gewählt rechnet ohne sie der Prozessor, und es ruckelt. In der Anzeige steht, was von beiden rechnet |
 | **LiveKit** (`livekit`) | der Filter, den LiveKit selbst anbietet: das kleine Modell von MediaPipe, auf der Grafikkarte zusammengesetzt | rund 11 MB | WebGL2 |
 | **Twilio** (`twilio`) | der Filter aus der Videotelefonie von Twilio, das kleine Modell von Google | rund 3 MB | nur den Prozessor |
 
@@ -662,7 +676,7 @@ Hintergrund war es genauer. Was auf einem bestimmten Rechner besser aussieht, ze
 - **Zwei Grafikkarten im Rechner** (etwa eine kleine im Prozessor und eine starke): Chrome
   nimmt von sich aus die kleine, auch wenn die Seite die starke anfragt (gemessen am
   14.12.2026 an einer RTX 4070 neben einer AMD-Einheit: WebGPU und WebGL2 bleiben bei der
-  kleinen). Damit die starke Stufe kommt, muss Windows Chrome zur starken Karte schicken:
+  kleinen). Damit „Standard" oder die starke Stufe läuft, muss Windows Chrome zur starken Karte schicken:
   Einstellungen → System → Bildschirm → Grafik → Chrome hinzufügen → „Hohe Leistung". Danach
   Chrome neu starten.
 - Die Erkennung braucht Rechenleistung im eigenen Gerät. Auf älteren Handys kann das
@@ -691,6 +705,7 @@ unter [Feineinstellung](#feineinstellung) festlegen.
 | Seite neu geladen | gleichbedeutend mit Verlassen; mit „Teilnehmen" wieder einsteigen |
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
+| „Dein Hintergrund ist aus, die anderen sehen deinen echten Raum" | Die Grafikkarte reicht für den Filter „Standard" nicht, oder der Browser findet keine. Über „Filter wählen" einen anderen nehmen, etwa „LiteMatte". Auf einem Rechner mit zwei Grafikkarten Chrome in Windows auf „Hohe Leistung" stellen und neu starten (siehe [Hintergrund](#hintergrund)) |
 | Die Erkennung versagt mitten im Meeting (etwa die Grafikkarte fällt aus) | Sie lässt das Kamerabild **nicht** unverändert durch: Die anderen sehen das letzte Bild weiter statt deinem Raum. Sie versucht es nach drei Bildern eine Stufe tiefer, und nach einer halben Sekunde sagt dir ein Hinweisband: „Der Hintergrund funktioniert gerade nicht". Dann unter „Hintergrund" etwas anderes oder „Ohne" wählen. Rechnet sie wieder von selbst, verschwindet der Hinweis |
 | Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Unter „Hintergrund" → „Feineinstellung" steht, welche Stufe rechnet; dort helfen die Regler (siehe [Feineinstellung](#feineinstellung)). Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
 | Vollbild des geteilten Bilds verweigert der Browser | kurzer Hinweis „Vollbild ist hier nicht möglich", verschwindet nach fünf Sekunden von selbst |
@@ -730,7 +745,8 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht, die neuesten 500 Nachrichten bleiben auf dem Server, bis das Meeting endet. Je Minute und Adresse 60-mal lesen und 30-mal schreiben oder entfernen; falsche Zahlen zählen wie beim Beitritt, wer schon beitrat, wird davon nicht gebremst | `chatTextMaxLength`, `chatMaxMessages` in `server/config.js`, `findChatMeeting` in `server/app.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
-| Stufen der Hintergrund-Erkennung | Vorgabe „Klein". Bei „Automatisch": Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Eine fest gewählte Stufe (`meet:hintergrund-stufe`, auch die Vorgabe) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
+| Filter „Standard" (Vorgabe) | Kurztest der Grafikkarte ab 300 GFLOP/s (kleine AMD-Einheit: 175, RTX 4070: 22 500), danach Robust Video Matting mit höchstens 25 ms je Bild; sonst kein Hintergrund | `STANDARD_GRENZE` in `src/client/hintergrund/stufe.js` |
+| Stufen der eigenen Hintergrund-Erkennung | Bei „Automatisch": Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Eine fest gewählte Stufe (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
 | Falsche Meeting-Zahlen je Adresse (bei IPv6: je Adressblock) | nach 3 verschiedenen falschen Zahlen 5 Minuten gesperrt, nach 3 weiteren 60 Minuten, danach jedes Mal 24 Stunden. Nach 24 Stunden ohne Fehler beginnt es wieder von vorn. Dieselbe falsche Zahl zählt nur einmal, Beitritt und Zustandsprüfung zählen zusammen. Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | in der Verwaltung, Karte „Schutz vor Durchprobieren"; Vorgaben: `CODE_LOCK_DEFAULTS` in `server/app.js`, `server/lockout.js` |
@@ -1589,9 +1605,10 @@ Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Gerä
 einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
 und Ton in unsichtbaren Chrome-Fenstern.
 
-- **Robust Video Matting (0.12.0) auf einer echten Grafikkarte.** Geprüft ist es nur auf dem
-  Prozessor und auf einer nachgebildeten Grafikkarte (gleiche Ergebnisse); wie schnell es auf
-  einer echten läuft, ist offen.
+- **Robust Video Matting auf einer echten Grafikkarte**, seit 0.14.0 die Vorgabe. Geprüft ist es nur
+  auf dem Prozessor und auf einer nachgebildeten Grafikkarte (gleiche Ergebnisse); wie schnell es auf
+  einer echten läuft, ist offen. Ob die Grenzen von „Standard" (Kurztest 300 GFLOP/s, 25 ms je Bild)
+  gut liegen, zeigt erst der Betrieb auf verschiedenen Karten.
 - **Die feine Stufe (0.8.0) auf einer echten Grafikkarte.** Entwickelt und gemessen ist sie
   auf einem Rechner ohne Grafikkarte; wie schnell sie auf welcher Karte läuft, ist offen. Ist
   sie zu langsam, schaltet die Erkennung auf die kleine Stufe.

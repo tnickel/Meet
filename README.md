@@ -47,10 +47,10 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
   stellt der Meeting-Server von selbst auf eine kleinere Größe um
 - Hintergrund je Teilnehmer: Weichzeichner, eines von sechs Bildern oder ein eigenes, mit
   Reglern zur Feineinstellung.
-  Die Erkennung läuft im Browser, ihre Modelle kommen vom eigenen Server. Sie hat drei
-  Stufen, vom kleinen Modell auf dem Prozessor (Vorgabe) bis zu MODNet auf der Grafikkarte.
-  Zum Vergleichen lassen sich auch vier fertige Lösungen wählen: LiteMatte, Robust Video
-  Matting, LiveKit und Twilio
+  Die Erkennung läuft im Browser, ihre Modelle kommen vom eigenen Server. Vorgabe ist Robust
+  Video Matting, wenn die Grafikkarte es flüssig schafft, sonst bleibt der Hintergrund aus, mit
+  Hinweis. Von Hand wählen lassen sich auch LiteMatte, LiveKit, Twilio und die eigene Erkennung
+  in drei Stufen, vom kleinen Modell auf dem Prozessor bis zu MODNet auf der Grafikkarte
 - Begrenzte Versuche je Adresse, damit sich die Zahlen nicht raten lassen
 - Die Anmeldung der Verwaltung lässt sich nicht durchprobieren: Nach 3 falschen
   Versuchen wartet die Adresse 30 Sekunden, jeder weitere Fehler verdoppelt die

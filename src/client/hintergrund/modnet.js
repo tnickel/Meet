@@ -21,6 +21,12 @@ export function nachTensor(rgba, breite, hoehe, von = -1) {
     return daten;
 }
 
+// Die Mitte der Messwerte: Ein einzelner Ausreißer zählt so nicht
+export function mitte(werte) {
+    const sortiert = [...werte].sort((a, b) => a - b);
+    return sortiert[Math.floor(sortiert.length / 2)];
+}
+
 let ortVersprechen = null;
 
 // Lädt die Rechenbibliothek (einmal je Seite). Bewusst über eine Variable, damit beim Bündeln
@@ -82,36 +88,52 @@ export async function createModnet({ device, groesse }) {
 
 // Fertige Lösung: Robust Video Matting (ByteDance, GPL-3.0). Das Modell ist für Videos gebaut: Es
 // gibt sich von Bild zu Bild ein Gedächtnis (r1 bis r4) weiter und glättet darum von selbst.
-// Es rechnet, wo es schneller geht: auf der Grafikkarte (device) oder auf dem Prozessor.
+// Es rechnet, wo es schneller geht: auf der Grafikkarte (device) oder auf dem Prozessor. Mit
+// reicht rechnet es nur auf der Grafikkarte, und nur, wenn reicht(ms je Bild) zustimmt; sonst ist
+// das Ergebnis null (die Vorgabe „Standard", siehe transformer.js).
 // In der Modelldatei ist gegenüber dem Original nur das Aufrunden beim Verkleinern abgeschaltet,
 // das die Rechenbibliothek auf der Grafikkarte nicht kann; darum sind die Maße innen Vielfache
 // von 16, dann wird nie gerundet
-export async function createRvm({ device = null, kurztest = 0 } = {}) {
+export async function createRvm({ device = null, kurztest = 0, reicht = null } = {}) {
     const ort = await ortBereit(device);
+    const antwort = await fetch(RVM_URL);
+    if (!antwort.ok) throw new Error(`Das Modell ist nicht ladbar (${antwort.status}).`);
+    const modell = new Uint8Array(await antwort.arrayBuffer());
     const leer = () => Object.fromEntries(['r1i', 'r2i', 'r3i', 'r4i'].map((name) => [name, new ort.Tensor('float32', new Float32Array(1), [1, 1, 1, 1])]));
-    // Innen rechnet das Modell in halber Größe der Eingabe
+    // Innen rechnet das Modell in halber Größe der Eingabe. Das freigestellte Bild (fgr), das es auch
+    // liefern könnte, braucht Meet nicht
     const rechne = (sitzung, daten, breite, hoehe, gedaechtnis) =>
-        sitzung.run({ src: new ort.Tensor('float32', daten, [1, 3, hoehe, breite]), ...gedaechtnis, downsample_ratio: new ort.Tensor('float32', Float32Array.of(0.5), [1]) });
+        sitzung.run({ src: new ort.Tensor('float32', daten, [1, 3, hoehe, breite]), ...gedaechtnis, downsample_ratio: new ort.Tensor('float32', Float32Array.of(0.5), [1]) }, ['pha', 'r1o', 'r2o', 'r3o', 'r4o']);
     const weiter = ({ r1o, r2o, r3o, r4o }) => ({ r1i: r1o, r2i: r2o, r3i: r3o, r4i: r4o });
 
-    // Anlegen und an fünf leeren Bildern messen (die ersten beiden zählen nicht). Braucht ein Bild
-    // länger als hoechstens, ist die Messung entschieden
+    // Anlegen und an sieben leeren Bildern messen (die ersten beiden zählen nicht: Da übersetzt die
+    // Karte erst ihre Programme). Braucht danach ein Bild länger als hoechstens, ist es entschieden
     const anlegen = async (rechner, hoechstens = Infinity) => {
-        const sitzung = await ort.InferenceSession.create(RVM_URL, { executionProviders: [rechner] });
+        const sitzung = await ort.InferenceSession.create(modell, { executionProviders: [rechner] });
         let gedaechtnis = leer();
-        let ms = 0;
-        for (let i = 0; i < 5; i += 1) {
+        const zeiten = [];
+        for (let i = 0; i < 7; i += 1) {
             const anfang = performance.now();
             gedaechtnis = weiter(await rechne(sitzung, new Float32Array(3 * 512 * 288), 512, 288, gedaechtnis));
             const dauer = performance.now() - anfang;
-            if (i >= 1 && dauer > hoechstens) return { rechner, sitzung, ms: dauer };
-            if (i >= 2) ms += dauer / 3;
+            if (i >= 2) zeiten.push(dauer);
+            if (i >= 2 && dauer > hoechstens) break;
         }
-        return { rechner, sitzung, ms };
+        return { rechner, sitzung, ms: mitte(zeiten) };
     };
-    const angelegt = [await anlegen('wasm')];
+    const angelegt = [];
+    if (reicht) {
+        const karte = await anlegen('webgpu', 500).catch((fehler) => console.error('Meet: Robust Video Matting läuft nicht auf der Grafikkarte.', fehler));
+        if (!karte || !reicht(karte.ms)) {
+            await karte?.sitzung.release?.();
+            return null;
+        }
+        angelegt.push(karte);
+    } else {
+        angelegt.push(await anlegen('wasm'));
+    }
     // Eine auf dem Prozessor nachgebildete Grafikkarte (Kurztest unter 30) scheidet gleich aus
-    if (device && kurztest >= 30) await anlegen('webgpu', 2 * angelegt[0].ms).then((karte) => angelegt.push(karte), (fehler) => console.error('Meet: Robust Video Matting läuft nicht auf der Grafikkarte.', fehler));
+    if (!reicht && device && kurztest >= 30) await anlegen('webgpu', 2 * angelegt[0].ms).then((karte) => angelegt.push(karte), (fehler) => console.error('Meet: Robust Video Matting läuft nicht auf der Grafikkarte.', fehler));
     angelegt.sort((a, b) => a.ms - b.ms);
     const [{ sitzung, rechner, ms }, ...langsamer] = angelegt;
     for (const { sitzung: andere } of langsamer) await andere.release?.();
@@ -124,6 +146,8 @@ export async function createRvm({ device = null, kurztest = 0 } = {}) {
     return {
         name: 'rvm',
         rechner: rechner === 'webgpu' ? 'Grafikkarte' : 'Prozessor',
+        // Die gemessene Zeit je Bild, für die Anzeige und die Fehlersuche
+        messungMs: Math.round(ms),
         async alpha(frame) {
             const anfang = performance.now();
             const massstab = innen / Math.min(frame.displayWidth, frame.displayHeight);
