@@ -1068,6 +1068,8 @@ kbd {
 
 .dialog-hintergrund {
     width: min(30rem, calc(100% - 2rem));
+    scrollbar-width: thin;
+    scrollbar-color: var(--glass-border) transparent;
 }
 
 .dialog-hinweis {
@@ -1142,6 +1144,72 @@ kbd {
 .hintergrund-wahl[aria-checked="true"] .hintergrund-vorschau {
     border-color: var(--accent-cyan);
     box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.22);
+}
+
+/* Feineinstellung: das eigene Bild bleibt beim Rollen stehen, damit man sieht, was ein
+   Regler bewirkt */
+.feineinstellung {
+    margin-top: 1.2rem;
+}
+
+.feineinstellung summary {
+    padding: 0.4rem 0;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.feineinstellung-bild {
+    position: sticky;
+    top: -1.5rem;
+    z-index: 1;
+    margin-bottom: 0.9rem;
+    padding: 0.4rem 0;
+    background: var(--bg-dark);
+}
+
+.feineinstellung-bild video {
+    display: block;
+    width: 100%;
+    max-height: 40vh;
+    border-radius: 0.75rem;
+    background: var(--bg-surface);
+    object-fit: contain;
+    transform: scaleX(-1);
+}
+
+.feineinstellung-stand {
+    margin: 0.4rem 0 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.regler {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.2rem 0.6rem;
+    margin-bottom: 0.9rem;
+}
+
+.regler output {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.regler input,
+.regler small {
+    grid-column: 1 / -1;
+}
+
+.regler input {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent-cyan);
+}
+
+.regler small {
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
 }
 
 .overlay {

@@ -8,10 +8,32 @@ export const OWN_IMAGE_KEY = 'meet:hintergrund-eigen';
 // Kennung für das eigene Bild eines Teilnehmers (in der Auswahl gespeichert)
 export const OWN_IMAGE_ID = 'eigen';
 export const BLUR_RADIUS = 12;
+export const TUNING_KEY = 'meet:hintergrund-regler';
+// Unter diesem Namen liest die Erkennung eine von Hand gewählte Stufe (transformer.js)
+export const STAGE_KEY = 'meet:hintergrund-stufe';
+// Die wählbaren Stufen: der gespeicherte Wert ('' für die Wahl nach Messung) und der Name
+export const STAGES = Object.freeze([
+    Object.freeze({ value: '', name: 'Automatisch' }),
+    Object.freeze({ value: 'modnet', name: 'Stark (schnelle Grafikkarte)' }),
+    Object.freeze({ value: 'mediapipe-fein', name: 'Fein (jede Grafikkarte)' }),
+    Object.freeze({ value: 'mediapipe', name: 'Klein (ohne Grafikkarte)' }),
+]);
+// Die Regler der Feineinstellung. Was ein Wert in der Erkennung bewirkt: reglerWerte in
+// src/client/hintergrund/stufe.js
+export const TUNING = Object.freeze(
+    [
+        { id: 'halten', name: 'Umriss festhalten', min: 0, max: 100, value: 95, unit: '%', hint: 'Höher: weniger Flimmern, solange du still sitzt. Niedriger: der Umriss folgt schneller.' },
+        { id: 'bewegung', name: 'Auf Bewegung reagieren', min: 0, max: 100, value: 50, unit: '%', hint: 'Höher: schon kleine Bewegungen führen den Umriss nach. Zieht etwas nach, höher stellen; flimmert es, niedriger.' },
+        { id: 'person', name: 'Im Zweifel zur Person', min: 0, max: 100, value: 60, unit: '%', hint: 'Höher: von dir fehlt nichts, dafür ist eher ein Stück Raum zu sehen.' },
+        { id: 'rand', name: 'Ballon um die Person', min: -10, max: 60, value: 0, unit: 'px', hint: 'So viel Rand bleibt rund um dich stehen.' },
+        { id: 'kante', name: 'Weiche Kante', min: 0, max: 100, value: 80, unit: '%', hint: 'Niedriger: harte, scharfe Kante.' },
+        { id: 'unschaerfe', name: 'Stärke des Weichzeichners', min: 4, max: 40, value: BLUR_RADIUS, unit: '', hint: 'Gilt nur für „Weichzeichner".' },
+    ].map(Object.freeze),
+);
 export const CATALOG_URL = '/hintergruende/verzeichnis.json';
 export const CATALOG_DIR = '/hintergruende';
 // Wird erst geladen, wenn jemand einen Hintergrund wählt. Die Erkennung lädt dann ihre
-// Dateien je Stufe selbst (src/client/hintergrund): 10,7 MB oder 48,9 MB
+// Dateien je Stufe selbst (src/client/hintergrund): rund 11, 26 oder 49 MB
 const MODULE_URL = '/js/hintergrund.bundle.js';
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const FILE_PATTERN = /^[a-z0-9][a-z0-9-]*\.(png|jpe?g|webp)$/i;
@@ -112,6 +134,44 @@ export function writeOwnImage(storage, dataUrl) {
     }
 }
 
+// Säubert die Werte der Regler: Was fehlt oder keine Zahl ist, bekommt die Vorgabe, was
+// außerhalb liegt, die Grenze
+export function parseTuning(value) {
+    let record = value;
+    if (typeof value === 'string') {
+        try {
+            record = JSON.parse(value);
+        } catch {
+            record = null;
+        }
+    }
+    if (!isRecord(record)) record = {};
+    return Object.fromEntries(
+        TUNING.map(({ id, min, max, value: preset }) => {
+            const wanted = record[id];
+            return [id, typeof wanted === 'number' && Number.isFinite(wanted) ? Math.min(max, Math.max(min, wanted)) : preset];
+        }),
+    );
+}
+
+export function readTuning(storage) {
+    return parseTuning(readStored(storage, TUNING_KEY));
+}
+
+export function writeTuning(storage, tuning) {
+    try {
+        storage?.setItem(TUNING_KEY, JSON.stringify(tuning));
+    } catch {
+        // Speicher voll oder gesperrt: die Regler gelten dann nur für dieses Meeting
+    }
+}
+
+// Die von Hand gewählte Stufe; '' ist die Wahl nach Messung
+export function readStage(storage) {
+    const value = readStored(storage, STAGE_KEY);
+    return STAGES.some((stage) => stage.value === value) ? value : '';
+}
+
 // Was der Erkennung für eine Auswahl übergeben wird. imagePath ist die bereits
 // ermittelte Adresse des Bildes.
 export function processorOptions(choice, imagePath) {
@@ -129,6 +189,7 @@ const loadModuleFromServer = () => import(MODULE_URL);
 export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModule = loadModuleFromServer, storage, notify = {} }) {
     let choice = readChoice(storage);
     let ownImage = readOwnImage(storage);
+    let tuning = readTuning(storage);
     let catalog = null;
     // { track, processor } der eingerichteten Erkennung
     let active = null;
@@ -203,6 +264,7 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
                 } else {
                     const { createBackgroundProcessor } = await ensureModule();
                     const processor = createBackgroundProcessor(options);
+                    processor.tune?.(tuning);
                     try {
                         await track.setProcessor(processor);
                     } catch (error) {
@@ -238,6 +300,37 @@ export function createBackgroundManager({ getCameraTrack, loadCatalog, loadModul
         get isApplied() {
             return Boolean(active);
         },
+        // Die Werte der Regler; sie gelten sofort, auch für die laufende Erkennung
+        get tuning() {
+            return tuning;
+        },
+        setTuning(next) {
+            tuning = parseTuning(next);
+            writeTuning(storage, tuning);
+            active?.processor.tune?.(tuning);
+            return tuning;
+        },
+        get stage() {
+            return readStage(storage);
+        },
+        // Legt die Stufe fest ('' für die Wahl nach Messung). Liefert false, wenn sie sich nicht
+        // merken oder nicht laden ließ
+        setStage: (value) =>
+            run(async () => {
+                const wanted = STAGES.some((stage) => stage.value === value) ? value : '';
+                report('busy', true);
+                try {
+                    storage?.setItem(STAGE_KEY, wanted);
+                    await active?.processor.reloadStage?.();
+                    return true;
+                } catch (error) {
+                    report('error', 'Diese Stufe konnte nicht geladen werden.');
+                    report('failure', error);
+                    return false;
+                } finally {
+                    report('busy', false);
+                }
+            }),
         // Liefert false, wenn der Hintergrund nicht eingerichtet werden konnte; die
         // Wahl steht dann wieder auf "aus"
         async select(next) {

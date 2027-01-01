@@ -7,11 +7,11 @@ Zeitraum, und höchstens 5 Personen nehmen teil.
 **Stand: 14.12.2026.** Das Programm ist fertig und läuft auf dem Server:
 [https://meet.tnickel-ki.de](https://meet.tnickel-ki.de) ist eingerichtet. Lokal getestet
 mit 343 automatischen Tests von Backend und Browser-Logik (`npm test`) und einem Test,
-der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 317
+der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 320
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
-Hintergrund-Erkennung ist am 14.12.2026 neu gebaut worden (zwei Stufen, siehe
+Hintergrund-Erkennung ist am 14.12.2026 neu gebaut und mit 0.8.0 überarbeitet worden (drei Stufen, siehe
 [Hintergrund](#hintergrund)); sie kommt mit dem nächsten Update auf den Server.
 
 Auf dem Server selbst geprüft ist, was in [Auf dem Server einrichten](#auf-dem-server-einrichten)
@@ -140,7 +140,7 @@ Startskripte beide Dienste von selbst. Ob wirklich nichts mehr läuft, zeigt
 
 ```
 npm test            # 343 Tests von Backend und Browser-Logik, wenige Sekunden
-npm run test:e2e    # die Bedienung im echten Browser durchgespielt (317 Prüfungen), rund 9 Minuten
+npm run test:e2e    # die Bedienung im echten Browser durchgespielt (320 Prüfungen), rund 9 Minuten
 npm run test:e2e -- --starke-karte   # dasselbe, die Hintergrund-Erkennung rechnet mit MODNet
 npm run test:bilder # nimmt die acht Bilder dieser Anleitung neu auf
 ```
@@ -510,25 +510,80 @@ So funktioniert es: Der Browser der jeweiligen Person erkennt sie vor der Kamera
 ersetzt dahinter alles. Die anderen bekommen nur das fertige Videosignal, ihre Geräte
 haben damit keine Arbeit.
 
-Die Erkennung gibt es in zwei Stufen. Welche ein Rechner schafft, misst der Browser,
+Die Erkennung gibt es in drei Stufen. Welche ein Rechner schafft, misst der Browser,
 bevor er etwas Großes lädt (ein Kurztest der Grafikkarte, wenige Millisekunden):
 
 | Stufe | Wann | Erkennung | Besonderheiten |
 |---|---|---|---|
-| **Schwach** | immer möglich, auch ohne Grafikkarte und auf Handys | das kleine Modell von MediaPipe, gerechnet auf dem Prozessor (rund 10,7 MB, gepackt 3,4 MB) | läuft überall, rund 10 ms je Bild; sieht kein feines Haar, die Ränder sind grober |
-| **Stark, verkleinert** | mittelstarke Grafikkarte | MODNet in halber Größe (dieselben Dateien) | gutes Haar, halber Aufwand |
-| **Stark** | schnelle Grafikkarte (gemessen an einer RTX 4070: 34 ms je Bild, rund 29 Bilder in der Sekunde) | MODNet in voller Größe, gerechnet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten, kein heller Saum |
+| **Klein** (`mediapipe`) | nur ohne Grafikkarte, oder wenn die mittlere Stufe zu langsam ist | das kleine Modell von MediaPipe auf dem Prozessor (rund 10,7 MB) | läuft überall; die Ränder sind gröber |
+| **Fein** (`mediapipe-fein`, seit 0.8.0) | auf jeder echten Grafikkarte, auch der kleinen im Prozessor: die Regel auf den meisten Rechnern | das große Modell von MediaPipe, gerechnet auf der Grafikkarte über WebGL2 (zusammen rund 26 MB) | saubere Umrisse an Kopf, Haaren und Schultern |
+| **Stark** (`modnet-gross`, `modnet-klein`) | schnelle Grafikkarte (RTX 4070: 34 ms je Bild); auf einer mittelstarken in verkleinerter Größe | MODNet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten |
 
-Derselbe Feinschliff arbeitet in allen Stufen (seit dem 14.12.2026): Die Kante wird aus den
-Farben des Kamerabilds nachgezogen, die Deckkraft wird über die Zeit geglättet, wo sich das
-Bild nicht ändert (das nimmt das Flackern; an bewegten Stellen folgt sie sofort), und der
-alte Hintergrund wird aus den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor
-im Lauf zu langsam, schaltet die Erkennung von selbst eine Stufe tiefer.
+Die beiden Stufen von MediaPipe rechnen nur mit 256 × 256 Pixeln. Seit 0.8.0 bekommen sie
+darum den Ausschnitt um die Person statt des ganzen Bilds; alle 20 Bilder prüft ein Blick auf
+das ganze Bild, ob jemand dazugekommen ist. Die feine Stufe rechnet zusätzlich das kleine
+Modell und mittelt beide, denn sie irren sich selten an derselben Stelle.
 
-- Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (schwach: rund 10,7 MB,
-  stark: rund 48,9 MB; nginx packt beide, dann 3,4 und 29,5 MB, am 14.12.2026 gemessen). Das
-  dauert je nach Verbindung einige Sekunden. Danach muss der Browser sie nicht nochmals
-  herunterladen: Er behält sie und fragt nur nach, ob sie sich geändert hat.
+**Gegen das Flimmern** (seit 0.8.0) geht die Erkennung davon aus, dass die Person ungefähr
+sitzen bleibt:
+
+- Sie merkt sich den Umriss und das Kamerabild, zu dem er gehört. Wo sich das Bild nicht
+  ändert, gilt der gemerkte Umriss, auch wenn das Modell schwankt. Wo sich etwas bewegt, wird er
+  sofort nachgeführt.
+- Mitten in der Person wird langsamer gelöscht als ergänzt: lieber kurz ein Stück Raum als ein
+  Loch im Körper.
+- Bricht die erkannte Fläche von einem Bild zum nächsten auf weniger als die Hälfte ein, ist das
+  ein Aussetzer des Modells. Dann gilt bis zu 20 Bilder lang das letzte gute Ergebnis. **Folge:**
+  Wer schnell aus dem Bild geht, hinterlässt für bis zu zwei Drittel einer Sekunde seinen
+  Umriss, darin ist der echte Raum zu sehen.
+
+Den Feinschliff teilen sich alle Stufen: Die Kante wird aus den Farben des Kamerabilds
+nachgezogen (nur MediaPipe; MODNet liefert sie schon genauer), und der alte Hintergrund wird aus
+den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor im Lauf zu langsam, schaltet
+die Erkennung von selbst eine Stufe tiefer.
+
+#### Feineinstellung
+
+Unter den Kacheln klappt „Feineinstellung" auf: das eigene Bild, wie es die anderen sehen, was
+gerade rechnet, und diese Regler. Sie wirken sofort und bleiben in diesem Browser gespeichert
+(später sollen sie in die Verwaltung):
+
+| Regler | Vorgabe | Wirkung |
+|---|---|---|
+| **Erkennung** | Automatisch | legt die Stufe fest. Eine von Hand gewählte schaltet nicht von selbst zurück |
+| **Umriss festhalten** | 95 % | höher: weniger Flimmern; niedriger: der Umriss folgt schneller. Bei 0 % werden auch Aussetzer nicht überbrückt |
+| **Auf Bewegung reagieren** | 50 % | höher: schon kleine Bewegungen führen den Umriss nach |
+| **Im Zweifel zur Person** | 60 % | höher: von der Person fehlt nichts, dafür ist eher ein Stück Raum zu sehen |
+| **Ballon um die Person** | 0 px | so viel Rand bleibt rund um die Person stehen (−10 bis 60) |
+| **Weiche Kante** | 80 % | niedriger: harte Kante |
+| **Stärke des Weichzeichners** | 12 | nur für „Weichzeichner" |
+
+„Werte kopieren" legt die Einstellung samt Stufe und Rechenzeit in die Zwischenablage,
+„Zurücksetzen" stellt die Vorgaben wieder her.
+
+#### Gemessen
+
+Am 01.01.2027 ohne Grafikkarte, an vier nachgestellten Webcam-Szenen (1280 × 720, je 72 Bilder:
+sitzen, hinüberlehnen, sitzen; Rauschen, schwankende Helligkeit, zwei davon dunkel). **Fehlt** und
+**zu viel** sind Anteile der Personenfläche, **Flimmern** ist die Fläche, die von Bild zu Bild
+sichtbar springt, in Promille der Personenfläche. Alles im Sitzen:
+
+| Stufe | fehlt vorher | fehlt jetzt | zu viel vorher | zu viel jetzt | Flimmern vorher | Flimmern jetzt |
+|---|---|---|---|---|---|---|
+| Klein | 2,6 % | 0,6 % | 1,6 % | 0,8 % | 0,44 | 0,15 |
+| Klein, mit Aussetzern des Modells | 16,7 % | 0,6 % | 1,4 % | 1,4 % | 14,7 | 0,14 |
+| Fein | – | 0,8 % | – | 1,1 % | – | 0,12 |
+| Stark | 1,9 % | 0,5 % | 0,5 % | 0,7 % | 0,43 | 0,16 |
+
+„Mit Aussetzern" heißt: In acht Bildern am Stück liefert das Modell nur ein Fünftel der Deckkraft.
+In diesen Szenen ist „Fein" nicht besser als „Klein"; an zwei von drei Fotos mit unruhigem
+Hintergrund war es genauer. Was auf einem bestimmten Rechner besser aussieht, zeigt der Vergleich
+über „Erkennung".
+
+- Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (klein rund 10,7 MB, fein
+  rund 26 MB, stark rund 48,9 MB). Das dauert je nach Verbindung einige Sekunden. Danach muss
+  der Browser sie nicht nochmals herunterladen: Er behält sie und fragt nur nach, ob sie sich
+  geändert hat.
 - **Zwei Grafikkarten im Rechner** (etwa eine kleine im Prozessor und eine starke): Chrome
   nimmt von sich aus die kleine, auch wenn die Seite die starke anfragt (gemessen am
   14.12.2026 an einer RTX 4070 neben einer AMD-Einheit: WebGPU und WebGL2 bleiben bei der
@@ -545,10 +600,8 @@ im Lauf zu langsam, schaltet die Erkennung von selbst eine Stufe tiefer.
 **Fehlersuche:** Was die Erkennung gerade macht, steht im Browser unter
 `window.__meetHintergrund` (in der Konsole der Entwicklerwerkzeuge eingeben): `stufe`,
 `modellMs` und `bildMs` (Zeit je Bild), `kurztest` (Ergebnis der Messung der Grafikkarte).
-Die Stufe lässt sich für eine Seite festlegen, in derselben Konsole:
-`localStorage.setItem('meet:hintergrund-stufe', 'modnet')` (oder `'mediapipe'`), danach die
-Seite neu laden. `localStorage.removeItem('meet:hintergrund-stufe')` stellt das Wählen
-nach Messung wieder her. Ein erzwungenes `modnet` schaltet zur Laufzeit nicht zurück.
+`ausgesetzt` zählt die Bilder, in denen ein Aussetzer überbrückt wurde. Die Stufe lässt sich
+unter [Feineinstellung](#feineinstellung) festlegen.
 
 ### Was bei Störungen passiert
 
@@ -564,7 +617,7 @@ nach Messung wieder her. Ein erzwungenes `modnet` schaltet zur Laufzeit nicht zu
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
 | Die Erkennung versagt mitten im Meeting (etwa die Grafikkarte fällt aus) | Sie lässt das Kamerabild **nicht** unverändert durch: Die anderen sehen das letzte Bild weiter statt deinem Raum. Sie versucht es nach drei Bildern eine Stufe tiefer, und nach einer halben Sekunde sagt dir ein Hinweisband: „Der Hintergrund funktioniert gerade nicht". Dann unter „Hintergrund" etwas anderes oder „Ohne" wählen. Rechnet sie wieder von selbst, verschwindet der Hinweis |
-| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Die Seite rechnet vermutlich mit der schwachen Stufe (siehe [Hintergrund](#hintergrund)): `window.__meetHintergrund` in der Konsole sagt, welche. Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
+| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Unter „Hintergrund" → „Feineinstellung" steht, welche Stufe rechnet; dort helfen die Regler (siehe [Feineinstellung](#feineinstellung)). Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
 | Vollbild des geteilten Bilds verweigert der Browser | kurzer Hinweis „Vollbild ist hier nicht möglich", verschwindet nach fünf Sekunden von selbst |
 | Die Verwaltung verlängert das Meeting, während du drin sitzt | die Restzeit in der Kopfzeile springt auf das neue Ende. Du musst nichts tun |
 
@@ -602,7 +655,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht. Der Verlauf liegt nur in den Browsern der Anwesenden; wer dazu- oder zurückkommt, bekommt von ihnen die letzten 500 Nachrichten. Weg, sobald alle gegangen sind | `src/client/chat.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
-| Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
+| Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
 | Falsche Meeting-Zahlen je Adresse (bei IPv6: je Adressblock) | nach 3 verschiedenen falschen Zahlen 5 Minuten gesperrt, nach 3 weiteren 60 Minuten, danach jedes Mal 24 Stunden. Nach 24 Stunden ohne Fehler beginnt es wieder von vorn. Dieselbe falsche Zahl zählt nur einmal, Beitritt und Zustandsprüfung zählen zusammen. Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | in der Verwaltung, Karte „Schutz vor Durchprobieren"; Vorgaben: `CODE_LOCK_DEFAULTS` in `server/app.js`, `server/lockout.js` |
@@ -1385,18 +1438,20 @@ Die Dateien der Erkennung liegen in `public/hintergrund/`:
 
 | Datei | Stufe | Größe | gehört ins Repository |
 |---|---|---|---|
-| `selfie_segmenter.tflite` | schwach | 250 KB | ja |
-| `wasm/` (WebAssembly von MediaPipe) | schwach | 9,4 MB | nein, kopiert `npm run build` |
+| `selfie_segmenter.tflite` | klein | 250 KB | ja |
+| `selfie_multiclass.tflite` | fein | 16,4 MB | ja |
+| `wasm/` (WebAssembly von MediaPipe) | klein und fein | 9,4 MB | nein, kopiert `npm run build` |
 | `modnet_fp32.onnx` | stark | 25,9 MB | ja |
 | `ort/` (ONNX Runtime Web 1.22.0, WebGPU) | stark | 22,3 MB | nein, kopiert `npm run build` |
-| `lizenzen/` | beide | – | ja (Lizenztexte) |
+| `lizenzen/` | alle | – | ja (Lizenztexte) |
 
-Der Browser lädt die Dateien der schwachen Stufe erst, wenn jemand einen Hintergrund wählt,
-die der starken erst, wenn der Kurztest der Grafikkarte sie empfiehlt. Für den Server braucht
+Der Browser lädt die Dateien erst, wenn jemand einen Hintergrund wählt, und nur die der
+Stufe, mit der er rechnet. Für den Server braucht
 das nichts Weiteres; die kopierten Dateien entstehen beim Bauen des Docker-Images. nginx
 packt seit dem 14.12.2026 auch `application/wasm` (`deploy/nginx-meet.conf`): Auf dem Server
 gilt das, sobald die geänderte Datei dort eingespielt ist.
-**Achtung:** Das Modell `modnet_fp32.onnx` liegt mit 26 MB im Git. Ein neuer Klon und das
+**Achtung:** Die Modelle `modnet_fp32.onnx` (26 MB) und `selfie_multiclass.tflite` (16 MB)
+liegen im Git. Ein neuer Klon und das
 Paket für den Server (`git archive`) sind entsprechend größer. Herkunft der Dateien:
 `public/hintergrund/QUELLEN.md`.
 
@@ -1449,6 +1504,9 @@ Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Gerä
 einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
 und Ton in unsichtbaren Chrome-Fenstern.
 
+- **Die feine Stufe (0.8.0) auf einer echten Grafikkarte.** Entwickelt und gemessen ist sie
+  auf einem Rechner ohne Grafikkarte; wie schnell sie auf welcher Karte läuft, ist offen. Ist
+  sie zu langsam, schaltet die Erkennung auf die kleine Stufe.
 - **Hintergrund-Erkennung mit einer echten Kamera.** Im Browser-Test ist die Person eine
   gezeichnete Figur mit Hautton, Haaren und Pullover. Vor dem Weichzeichner bleibt sie
   unverändert, vor einem Hintergrundbild steht sie weiter im Bild. Mit der schwachen Stufe
