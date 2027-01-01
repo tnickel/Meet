@@ -619,6 +619,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
+| Falsche Meeting-Zahlen je Adresse (bei IPv6: je Adressblock) | nach 3 verschiedenen falschen Zahlen 5 Minuten gesperrt, nach 3 weiteren 60 Minuten, danach jedes Mal 24 Stunden. Nach 24 Stunden ohne Fehler beginnt es wieder von vorn. Dieselbe falsche Zahl zählt nur einmal, Beitritt und Zustandsprüfung zählen zusammen. Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | in der Verwaltung, Karte „Schutz vor Durchprobieren"; Vorgaben: `CODE_LOCK_DEFAULTS` in `server/app.js`, `server/lockout.js` |
 | Falsche Meeting-Zahlen, alle Adressen zusammen | 100 je Minute, aus Beitritten und Zustandsprüfung. Danach prüft der Server kurz keine Zahl mehr („Zu viele Versuche. Bitte kurz warten."). Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | `wrongCodesPerMinute` in `server/config.js`, `findMeeting` in `server/app.js` |
 | Anmeldeversuche | je Adresse (bei IPv6: je Adressblock) 3 Versuche frei; schlagen 3 fehl, Wartezeit von 30 Sekunden, jeder weitere Fehler verdoppelt sie, höchstens 15 Minuten. Auch gleichzeitige Anfragen ändern daran nichts. Für alle Adressen zusammen: 10 Versuche aus 3 Adressen in einer Viertelstunde pausieren die Anmeldung für alle, ebenfalls 15 Minuten. nginx lässt zudem höchstens 6 je Minute und Adresse durch | `server/lockout.js` (`LOGIN_LOCK` steht in `server/app.js`), `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Wo das Backend erreichbar ist | nur auf dem eigenen Server (localhost), von außen nur über nginx | `HOST` in `.env` |
@@ -629,14 +630,17 @@ Aus der Antwort beim Beitritt ist ablesbar, ob es eine Zahl überhaupt gibt („
 statt „Kein Meeting mit dieser Zahl gefunden."). Dasselbe sagt die Zustandsprüfung der
 Einstiegsseite (`/api/meetings/<Zahl>`, ohne Anmeldung): Sie nennt Zustand, Anfang und
 Ende des Meetings, nie den Titel und nie, wer wartete. Geschützt ist beides nur über die
-Zahl der Versuche: 20 Beitritte je Minute und Adresse, dazu von derselben Adresse sechs
-verschiedene Zahlen je Minute über die Zustandsprüfung, und 100 falsche Zahlen je Minute
-über alle Adressen zusammen. Die 8-stellige Zahl eines permanenten Meetings zu erraten
-dauert damit selbst mit beliebig vielen Adressen im Schnitt über 300 Tage. Rechnung für jemanden, der
-unaufhörlich von einer Adresse aus rät: Bei einem einstündigen Meeting findet er dessen
-Zahl mit etwa 0,16 %, nach hundert solchen Meetings mit rund 14 %. Im Protokoll fällt er
-als lange Folge von „unbekannte Zahl"-Zeilen und „Zustandsabfrage ausgebremst" auf. Mit
-vielen Adressen zugleich ginge es schneller.
+Zahl der Versuche: Von einer Adresse gehen mit den Vorgaben am ersten Tag höchstens neun
+falsche Zahlen durch, danach drei am Tag, und 100 falsche Zahlen je Minute über alle
+Adressen zusammen. Die 8-stellige Zahl eines permanenten Meetings zu erraten
+dauert damit selbst mit beliebig vielen Adressen im Schnitt über 300 Tage. Im Protokoll
+steht jede Sperre: „Meeting-Zahlen: Adresse für 5 Minuten gesperrt".
+
+Hat sich jemand selbst ausgesperrt, hilft Warten oder in der Verwaltung: Sperre ausschalten,
+speichern, wieder einschalten, speichern. Das hebt alle Sperren auf. Die Zählung lebt nur im
+Speicher, ein Neustart des Backends (etwa ein Update) setzt sie ebenfalls zurück. Geänderte
+Zeiten gelten ab der nächsten Sperre. Alle hinter demselben Internetanschluss teilen sich
+eine Adresse und damit auch die Sperre.
 
 ## Auf dem Server einrichten
 
@@ -1423,7 +1427,7 @@ server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Bee
   livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, das Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
   limiter.js       Zeitfenster-Limits je Adresse (Beitritt, Zustandsprüfung), Begrenzung auf verschiedene Zahlen, Adressblock bei IPv6
-  lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen, Pause bei Raten aus vielen Adressen
+  lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen, Sperren nach falschen Meeting-Zahlen, Pause bei Raten aus vielen Adressen
   logger.js        Protokoll mit Zeitstempel und Ebene
   version.js       Versionsnummer (aus package.json) und Stand (aus build.json)
 src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt

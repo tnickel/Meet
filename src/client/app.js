@@ -86,6 +86,9 @@ const meetingStatus = $('#meeting-status');
 const meetingStatusLabel = $('#meeting-status-text');
 const STATUS_INTERVAL_MS = 15_000;
 const STATUS_DEBOUNCE_MS = 300;
+// Bei 6 Stellen kommen vielleicht noch zwei (permanentes Meeting). Wer beim Tippen kurz
+// stockt, soll dafür keine falsche Zahl angerechnet bekommen: Der Server sperrt nach wenigen
+const STATUS_DEBOUNCE_SHORT_MS = 1200;
 let statusDebounce = null;
 // Zählt die Anfragen: Antwortet eine ältere erst nach einer neueren, wird sie verworfen
 let statusRequests = 0;
@@ -128,7 +131,7 @@ async function refreshMeetingStatus() {
 // Nach der letzten Änderung an der Zahl, nicht nach jedem Tastendruck
 function scheduleMeetingStatus() {
     clearTimeout(statusDebounce);
-    statusDebounce = setTimeout(refreshMeetingStatus, STATUS_DEBOUNCE_MS);
+    statusDebounce = setTimeout(refreshMeetingStatus, codeInput.value.length === 6 ? STATUS_DEBOUNCE_SHORT_MS : STATUS_DEBOUNCE_MS);
 }
 
 refreshMeetingStatus();

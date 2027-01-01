@@ -18,6 +18,8 @@ describe('Meldungen der Einstiegsseite', () => {
         assert.equal(joinErrorMessage({ status: 403, data: {} }), 'Dieses Meeting ist voll.');
         assert.equal(joinErrorMessage({ status: 403, data: { error: 'Dieses Meeting ist voll (maximal 5 Personen).' } }), 'Dieses Meeting ist voll (maximal 5 Personen).');
         assert.equal(joinErrorMessage({ status: 429 }), 'Zu viele Versuche. Bitte kurz warten.');
+        const locked = { error: 'Zu viele falsche Meeting-Zahlen. Bitte 5 Minuten warten.', retryAfterSec: 300 };
+        assert.equal(joinErrorMessage({ status: 429, data: locked }), locked.error);
         assert.match(joinErrorMessage({ status: 503 }), /Meetingserver ist gerade nicht erreichbar/);
     });
 
