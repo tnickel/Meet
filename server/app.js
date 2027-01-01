@@ -320,7 +320,10 @@ export function createApp({
         if (!CODE_PATTERN.test(code)) throw new ApiError(404, 'Kein Meeting mit dieser Zahl gefunden.');
         const limit = limiter.hit(key, now());
         const variety = statusVariety.hit(key, code, now());
-        if (!limit.allowed || !variety.allowed) {
+        // Wer die Zahl von hier aus schon richtig eingab, rät nicht: Nach einem Beitritt kommt
+        // der Chat auch dann, wenn vorher viele andere Zahlen getippt wurden
+        const guessing = !variety.allowed && !knownCodes.has(`${key} ${code}`);
+        if (!limit.allowed || guessing) {
             res.set('Retry-After', String((limit.allowed ? variety : limit).retryAfterSec));
             warnAbout(ip, `Chat ausgebremst: zu viele Anfragen (${code}, ${ip})`);
             throw new ApiError(429, 'Zu viele Versuche. Bitte kurz warten.');
@@ -333,11 +336,10 @@ export function createApp({
         return meeting;
     };
     // Jeder Browser schickt mit seinen Nachrichten einen geheimen Schlüssel mit. Gespeichert
-    // wird nur sein Hash, und auch der geht nie hinaus: Die anderen erfahren allein, dass
-    // sich die Nachricht entfernen lässt (removable)
+    // wird nur sein Hash, und auch der geht nie hinaus
     const chatKeyHash = (key) =>
         typeof key === 'string' && /^[0-9a-f]{32}$/.test(key) ? crypto.createHash('sha256').update(key).digest('hex') : null;
-    const publicChat = (code) => store.chat(code).map(({ keyHash, ...message }) => ({ ...message, ...(keyHash ? { removable: true } : {}) }));
+    const publicChat = (code) => store.chat(code).map(({ keyHash, ...message }) => message);
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
 
@@ -509,8 +511,8 @@ export function createApp({
             const { code } = findChatMeeting(req, res, chatWriteLimiter);
             const message = store.chat(code).find(({ id }) => id === req.params.id);
             if (!message) throw new ApiError(404, 'Diese Nachricht gibt es nicht mehr.');
-            const keyHash = chatKeyHash(req.body?.key);
-            if (!keyHash || keyHash !== message.keyHash) throw new ApiError(403, 'Entfernen kann eine Nachricht nur, wer sie geschrieben hat.');
+            // Nachrichten aus 0.9.0 haben noch keinen Schlüssel. Sonst bekäme ihr Verfasser sie nie mehr weg
+            if (message.keyHash && message.keyHash !== chatKeyHash(req.body?.key)) throw new ApiError(403, 'Entfernen kann eine Nachricht nur, wer sie geschrieben hat.');
             store.removeChatMessage(code, message.id);
             log.info(`Chatnachricht ${code} entfernt von ${clientIp(req)}`);
             livekit.sendChatRemoval(code, message.id).catch((err) => {

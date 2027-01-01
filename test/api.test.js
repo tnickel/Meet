@@ -1388,16 +1388,24 @@ describe('Chat der Meetings (/api/meetings/:code/chat)', () => {
         await write({ id: 'old', name: 'Thomas', text: 'ohne Schlüssel' });
         // Der Schlüssel geht nicht hinaus und liegt nicht offen in der Datei
         const seen = await read();
-        assert.deepEqual(seen.body.messages.map(({ removable }) => removable), [true, undefined]);
         assert.equal(/key|aaaa/i.test(seen.text), false);
         assert.equal(JSON.stringify(store.chat('12345678')).includes(key), false);
 
         for (const body of [{}, { key: 'b'.repeat(32) }, { key: store.chat('12345678')[0].keyHash }]) assert.equal((await remove('mine', body)).status, 403);
-        assert.equal((await remove('old', {})).status, 403);
-        assert.equal((await remove('old', { key })).status, 403);
         assert.equal((await remove('mine', { key })).body.messages.length, 1);
         assert.deepEqual(livekit.chats.at(-1), { code: '12345678', remove: 'mine' });
         assert.equal((await remove('mine', { key })).status, 404);
+        // Nachrichten aus 0.9.0 haben keinen Schlüssel und gehen trotzdem weg
+        assert.deepEqual((await remove('old', { key })).body.messages, []);
+    });
+
+    it('lädt den Chat nach dem Beitritt auch dann, wenn vorher viele Zahlen getippt wurden', async () => {
+        const { read, call } = await setup();
+        assert.equal((await call('POST', '/api/join', { body: { code: '12345678', name: 'Thomas' }, keepCookie: false })).status, 200);
+        for (let i = 0; i < 7; i += 1) await call('GET', `/api/meetings/9000000${i}`, { keepCookie: false });
+        assert.equal((await read()).status, 200);
+        // Eine Zahl, mit der von hier aus niemand beitrat, bleibt gebremst
+        assert.equal((await read('123456')).status, 429);
     });
 
     it('sagt der Einstiegsseite, dass das Meeting permanent ist', async () => {

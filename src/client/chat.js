@@ -60,8 +60,7 @@ export function decodeChatRemoval(payload) {
     }
 }
 
-// Die Antwort des Servers zum gespeicherten Chat als Nachrichten: { id, name, text, at }, dazu
-// removable, wenn der Verfasser sie entfernen kann.
+// Die Antwort des Servers zum gespeicherten Chat als Nachrichten: { id, name, text, at }.
 // Unbrauchbare Einträge fallen heraus
 export function readStoredChat(data) {
     if (!Array.isArray(data?.messages)) return [];
@@ -70,7 +69,7 @@ export function readStoredChat(data) {
         const text = cleanChatText(entry?.text);
         if (!id || !text) return [];
         const at = Number.isFinite(Date.parse(entry.at)) ? entry.at : undefined;
-        return [{ id, name: cleanName(entry.name) || 'Gast', text, ...(at ? { at } : {}), ...(entry.removable === true ? { removable: true } : {}) }];
+        return [{ id, name: cleanName(entry.name) || 'Gast', text, ...(at ? { at } : {}) }];
     });
 }
 

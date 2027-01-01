@@ -1161,7 +1161,7 @@ chatEl.querySelector('#chat-form').addEventListener('submit', async (event) => {
         storeChatMessage(meeting.code, message).then((response) => {
             if (!response.ok && room) showNotice('Die Nachricht ist angekommen, wurde aber nicht gespeichert.');
         });
-        addChatMessage({ ...message, removable: true }, true);
+        addChatMessage(message, true);
     } catch {
         // Der Text ist nicht verloren: er steht wieder im Feld
         if (chatInput.value === '') chatInput.value = text;
@@ -1332,7 +1332,7 @@ function updateChatBadge() {
     chatBadge.hidden = unread.count === 0;
 }
 
-function appendChatMessage({ id, name, text, at, removable }, own, list = chatMessages) {
+function appendChatMessage({ id, name, text, at }, own, list = chatMessages) {
     const item = document.createElement('li');
     item.className = `chat-message${own ? ' own' : ''}`;
     if (id) item.dataset.id = id;
@@ -1342,7 +1342,7 @@ function appendChatMessage({ id, name, text, at, removable }, own, list = chatMe
     const body = document.createElement('p');
     body.textContent = text;
     item.append(sender, body);
-    if (own && removable) {
+    if (own && id) {
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'icon-button chat-remove';
