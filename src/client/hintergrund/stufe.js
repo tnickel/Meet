@@ -2,13 +2,19 @@
 // Die Stufen, die stärkste zuerst:
 //   modnet-gross  MODNet in voller Größe: genaue Haare und Kanten; braucht eine starke Grafikkarte
 //   modnet-klein  MODNet verkleinert: halber Aufwand, etwas weniger Detail
+//   mediapipe-fein das große Modell von MediaPipe auf der Grafikkarte (WebGL2): saubere Umrisse,
+//                 läuft auch auf kleinen Grafikeinheiten; die Regel auf den meisten Rechnern
 //   mediapipe     das kleine Modell von MediaPipe auf dem Prozessor: läuft überall, grobere Kanten
+// schwelleMs: braucht das Erkennen im Mittel länger je Bild, kommt eine Stufe tiefer.
+// kante: Anteil der Kantenrechnung in verfeinerung.js. MODNet liefert Kanten und Haare schon
+// genauer, als sie sich nachrechnen ließen (gemessen 01.01.2027), dort ist sie aus
 // Diese Datei weiß nichts vom Browser, sie lässt sich im Node testen.
 
 export const STUFEN = Object.freeze([
-    Object.freeze({ name: 'modnet-gross', motor: 'modnet', kurzeSeite: 512 }),
-    Object.freeze({ name: 'modnet-klein', motor: 'modnet', kurzeSeite: 352 }),
-    Object.freeze({ name: 'mediapipe', motor: 'mediapipe', kurzeSeite: null }),
+    Object.freeze({ name: 'modnet-gross', motor: 'modnet', kurzeSeite: 512, schwelleMs: 60, kante: 0 }),
+    Object.freeze({ name: 'modnet-klein', motor: 'modnet', kurzeSeite: 352, schwelleMs: 60, kante: 0 }),
+    Object.freeze({ name: 'mediapipe-fein', motor: 'mediapipe', modell: 'fein', kurzeSeite: null, schwelleMs: 45, kante: 1 }),
+    Object.freeze({ name: 'mediapipe', motor: 'mediapipe', modell: 'klein', kurzeSeite: null, schwelleMs: 60, kante: 1 }),
 ]);
 
 export const AUTO = 'auto';
@@ -21,17 +27,25 @@ export const KURZTEST_GRENZE = Object.freeze({ 'modnet-gross': 10000, 'modnet-kl
 
 // Erkennt ein erzwungenes Wort aus einer Einstellung; sonst 'auto'
 export function parseWunsch(wert) {
-    return wert === 'modnet' || wert === 'mediapipe' ? wert : AUTO;
+    return wert === 'modnet' || wert === 'mediapipe-fein' || wert === 'mediapipe' ? wert : AUTO;
 }
 
-// Die Stufe, mit der begonnen wird. wunsch: 'auto' (nach Messung), 'modnet' oder 'mediapipe'
-// (erzwungen, auch auf einem zu langsamen Rechner; für Prüfungen und zur Fehlersuche)
-export function waehleStufe({ webgpu, kurztest = 0, wunsch = AUTO } = {}) {
+// Rechnet WebGL2 auf einer echten Grafikkarte? Ohne sie bildet der Browser eine auf dem
+// Prozessor nach; dort wäre das große Modell viel zu langsam. name: wie sie sich meldet
+export function istEchteGrafikkarte(name) {
+    return !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(name ?? '');
+}
+
+// Die Stufe, mit der begonnen wird. webgl: eine echte Grafikkarte für WebGL2 ist da.
+// wunsch: 'auto' (nach Messung), 'modnet', 'mediapipe-fein' oder 'mediapipe' (erzwungen, auch
+// auf einem zu langsamen Rechner; für Prüfungen und zur Fehlersuche)
+export function waehleStufe({ webgpu, webgl = false, kurztest = 0, wunsch = AUTO } = {}) {
     if (wunsch === 'modnet') return 0;
-    if (wunsch === 'mediapipe' || !webgpu) return 2;
-    if (kurztest >= KURZTEST_GRENZE['modnet-gross']) return 0;
-    if (kurztest >= KURZTEST_GRENZE['modnet-klein']) return 1;
-    return 2;
+    if (wunsch === 'mediapipe-fein') return 2;
+    if (wunsch === 'mediapipe') return 3;
+    if (webgpu && kurztest >= KURZTEST_GRENZE['modnet-gross']) return 0;
+    if (webgpu && kurztest >= KURZTEST_GRENZE['modnet-klein']) return 1;
+    return webgl ? 2 : 3;
 }
 
 // Eingangsgröße für MODNet [Breite, Höhe]: Vielfache von 32 (verlangt das Modell), die kurze

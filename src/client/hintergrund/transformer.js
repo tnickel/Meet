@@ -1,6 +1,6 @@
 // Die Verarbeitungskette der Hintergrund-Erkennung, Bild für Bild:
-//   Kamerabild → Deckkraft vom Motor (MODNet auf der Grafikkarte oder MediaPipe auf dem
-//   Prozessor) → Nachbearbeitung (genaue Kante, Zeitglättung, Entmischen) → Zusammensetzen
+//   Kamerabild → Deckkraft vom Motor (MODNet oder MediaPipe auf der Grafikkarte, zur Not
+//   MediaPipe auf dem Prozessor) → Nachbearbeitung (genaue Kante, Zeitglättung, Entmischen) → Zusammensetzen
 //   vor Weichzeichner oder Bild → fertiges Bild an die Leitung
 // Sie passt in den Rahmen von LiveKit (ProcessorWrapper), der die Bilder durch die Leitung
 // des Browsers schickt und sich um schwächere Browser kümmert.
@@ -11,7 +11,7 @@ import { createRefinement } from './verfeinerung.js';
 import { createModnet } from './modnet.js';
 import { createMediaPipe } from './mediapipe.js';
 import { messeGrafikkarte } from './kurztest.js';
-import { STUFEN, AUTO, parseWunsch, waehleStufe, modnetGroesse, createAnpassung } from './stufe.js';
+import { STUFEN, AUTO, parseWunsch, istEchteGrafikkarte, waehleStufe, modnetGroesse, createAnpassung } from './stufe.js';
 
 export const WUNSCH_KEY = 'meet:hintergrund-stufe';
 // Nach so vielen Bildern am Stück ohne Ergebnis gilt die Erkennung als ausgefallen
@@ -20,7 +20,7 @@ const AUS = 'aus';
 const WEICH = 'weich';
 const BILD = 'bild';
 
-// Ein erzwungener Motor aus dem Browser-Speicher ('modnet' oder 'mediapipe'), sonst 'auto'
+// Eine erzwungene Erkennung aus dem Browser-Speicher (siehe parseWunsch), sonst 'auto'
 const leseWunsch = () => {
     try {
         return parseWunsch(globalThis.localStorage?.getItem(WUNSCH_KEY));
@@ -76,8 +76,11 @@ export class HintergrundTransformer {
         this.verfeinerung = undefined;
         this.motor = undefined;
         this.karte = undefined;
-        this.stufe = 2;
+        this.stufe = STUFEN.length - 1;
+        // Ein neuer Motor wird gerade geladen
+        this.wechselt = false;
         this.anpassung = undefined;
+        this.kante = 1;
         this.fest = false;
         this.modus = AUS;
         this.weich = 0;
@@ -130,10 +133,11 @@ export class HintergrundTransformer {
         this.info.wunsch = wunsch;
         this.fest = wunsch !== AUTO;
         // Für MediaPipe wird die Grafikkarte gar nicht erst geweckt
-        this.karte = wunsch === 'mediapipe' ? null : await grafikkarteMessen();
+        this.karte = wunsch.startsWith('mediapipe') ? null : await grafikkarteMessen();
         this.info.kurztest = this.karte?.kurztest ?? null;
-        this.stufe = waehleStufe({ webgpu: Boolean(this.karte), kurztest: this.karte?.kurztest ?? 0, wunsch });
-        this.anpassung = createAnpassung();
+        const auskunft = this.gl.getExtension('WEBGL_debug_renderer_info');
+        const webgl = istEchteGrafikkarte(this.gl.getParameter(auskunft ? auskunft.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER));
+        this.stufe = waehleStufe({ webgpu: Boolean(this.karte), webgl, kurztest: this.karte?.kurztest ?? 0, wunsch });
         this.fehlerFolge = 0;
         await this.motorWechseln();
     }
@@ -141,16 +145,21 @@ export class HintergrundTransformer {
     // Lädt den Motor der aktuellen Stufe; klappt das nicht, kommt die nächste Stufe dran
     async motorWechseln() {
         let letzteMeldung = null;
+        this.wechselt = true;
         for (; this.stufe < STUFEN.length; this.stufe += 1) {
             const stufe = STUFEN[this.stufe];
             try {
-                const motor = stufe.motor === 'modnet' ? await createModnet({ device: this.karte?.device, groesse: () => modnetGroesse(this.breite, this.hoehe, stufe) }) : await createMediaPipe();
+                const motor = stufe.motor === 'modnet' ? await createModnet({ device: this.karte?.device, groesse: () => modnetGroesse(this.breite, this.hoehe, stufe) }) : await createMediaPipe({ modell: stufe.modell });
                 if (this.zerstoert) {
+                    this.wechselt = false;
                     await motor.schliessen().catch(() => {});
                     return;
                 }
                 const alter = this.motor;
                 this.motor = motor;
+                this.kante = stufe.kante;
+                this.anpassung = createAnpassung({ schwelleMs: stufe.schwelleMs });
+                this.wechselt = false;
                 await alter?.schliessen().catch(() => {});
                 this.info.stufe = stufe.name;
                 this.info.motor = stufe.motor;
@@ -160,18 +169,18 @@ export class HintergrundTransformer {
                 console.error(`Meet: Erkennung der Stufe ${stufe.name} nicht geladen.`, fehler);
             }
         }
+        this.wechselt = false;
         this.motor = undefined;
         throw letzteMeldung ?? new Error('Die Erkennung ließ sich nicht laden.');
     }
 
     // Zur Laufzeit: wird der Motor zu langsam, kommt eine Stufe tiefer. Der alte läuft weiter,
-    // bis der neue bereit ist
+    // bis der neue bereit ist (so lange zählt seine Zeit nicht, sonst fiele er gleich zwei Stufen)
     anpassen(dauerMs) {
-        if (this.fest || !this.anpassung || this.stufe >= STUFEN.length - 1) return;
+        if (this.fest || this.wechselt || !this.anpassung || this.stufe >= STUFEN.length - 1) return;
         const schritte = this.anpassung.messe(dauerMs);
         if (!schritte) return;
         this.stufe = Math.min(STUFEN.length - 1, this.stufe + schritte);
-        this.anpassung.neu();
         this.motorWechseln().catch(() => {});
     }
 
@@ -209,16 +218,18 @@ export class HintergrundTransformer {
             if (this.zerstoert) return;
             const nachModell = performance.now();
             this.verfeinerung.bild(frame);
-            this.verfeinerung.alpha(roh.werte, roh.breite, roh.hoehe);
-            this.verfeinerung.verfeinern();
+            this.verfeinerung.alpha(roh.werte, roh.breite, roh.hoehe, { bereich: roh.bereich, bogen: roh.bogen });
+            this.verfeinerung.verfeinern({ kante: this.kante });
             if (this.modus === BILD && this.bild) {
                 const neu = this.hintergrundNeu;
                 if (neu) {
-                    // Das Bild wird auf die Größe des Kamerabilds gezogen
+                    // Das Bild füllt das Kamerabild, ohne sich zu verzerren; was übersteht, fällt weg
+                    const massstab = Math.max(breite / this.bild.width, hoehe / this.bild.height);
+                    const [b, h] = [this.bild.width * massstab, this.bild.height * massstab];
                     this.hintergrundBlatt ??= new OffscreenCanvas(breite, hoehe);
                     this.hintergrundBlatt.width = breite;
                     this.hintergrundBlatt.height = hoehe;
-                    this.hintergrundBlatt.getContext('2d').drawImage(this.bild, 0, 0, breite, hoehe);
+                    this.hintergrundBlatt.getContext('2d').drawImage(this.bild, (breite - b) / 2, (hoehe - h) / 2, b, h);
                     this.hintergrundNeu = false;
                 }
                 this.verfeinerung.zusammensetzen({ bildQuelle: this.hintergrundBlatt, neu });
@@ -254,9 +265,8 @@ export class HintergrundTransformer {
         if (this.fehlerFolge === 1 || this.fehlerFolge % 30 === 0) console.error('Meet: Hintergrund konnte für dieses Bild nicht gerechnet werden.', fehler);
         // Versagt der Motor immer wieder (etwa die Grafikkarte ist ausgefallen), kommt eine
         // Stufe tiefer. Ein erzwungener Motor bleibt, wie gewählt
-        if (this.fehlerFolge === 3 && !this.fest && this.stufe < STUFEN.length - 1) {
+        if (this.fehlerFolge === 3 && !this.fest && !this.wechselt && this.stufe < STUFEN.length - 1) {
             this.stufe += 1;
-            this.anpassung?.neu();
             this.motorWechseln().catch(() => {});
         }
         if (this.fehlerFolge === AUSFALL_NACH) globalThis.dispatchEvent?.(new Event(AUSFALL_EVENT));

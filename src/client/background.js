@@ -11,7 +11,7 @@ export const BLUR_RADIUS = 12;
 export const CATALOG_URL = '/hintergruende/verzeichnis.json';
 export const CATALOG_DIR = '/hintergruende';
 // Wird erst geladen, wenn jemand einen Hintergrund wählt. Die Erkennung lädt dann ihre
-// Dateien je Stufe selbst (src/client/hintergrund): 10,7 MB oder 48,9 MB
+// Dateien je Stufe selbst (src/client/hintergrund): rund 11, 26 oder 49 MB
 const MODULE_URL = '/js/hintergrund.bundle.js';
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const FILE_PATTERN = /^[a-z0-9][a-z0-9-]*\.(png|jpe?g|webp)$/i;

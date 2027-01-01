@@ -8,8 +8,9 @@
 //   transformer.js  die Verarbeitungskette Bild für Bild und die Wahl der Stufe
 //   stufe.js        welche Erkennung dieser Rechner schafft (reine Logik, im Node prüfbar)
 //   kurztest.js     misst die Grafikkarte, ohne die großen Dateien zu laden
-//   modnet.js       Erkennung mit MODNet auf der Grafikkarte (WebGPU), genau
-//   mediapipe.js    Erkennung mit MediaPipe auf dem Prozessor, läuft überall
+//   modnet.js       Erkennung mit MODNet auf einer starken Grafikkarte (WebGPU), am genauesten
+//   mediapipe.js    Erkennung mit MediaPipe: großes Modell auf jeder Grafikkarte, kleines auf
+//                   dem Prozessor, das läuft überall
 //   verfeinerung.js genaue Kante, Zeitglättung, Entmischen, Zusammensetzen (WebGL2)
 //
 // Die Modelle und die Rechenbibliotheken liegen auf dem eigenen Server statt bei einem CDN

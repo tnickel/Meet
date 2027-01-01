@@ -11,7 +11,7 @@ der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 317
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
-Hintergrund-Erkennung ist am 14.12.2026 neu gebaut worden (zwei Stufen, siehe
+Hintergrund-Erkennung ist am 14.12.2026 neu gebaut und mit 0.6.0 überarbeitet worden (drei Stufen, siehe
 [Hintergrund](#hintergrund)); sie kommt mit dem nächsten Update auf den Server.
 
 Auf dem Server selbst geprüft ist, was in [Auf dem Server einrichten](#auf-dem-server-einrichten)
@@ -510,25 +510,45 @@ So funktioniert es: Der Browser der jeweiligen Person erkennt sie vor der Kamera
 ersetzt dahinter alles. Die anderen bekommen nur das fertige Videosignal, ihre Geräte
 haben damit keine Arbeit.
 
-Die Erkennung gibt es in zwei Stufen. Welche ein Rechner schafft, misst der Browser,
+Die Erkennung gibt es in drei Stufen. Welche ein Rechner schafft, misst der Browser,
 bevor er etwas Großes lädt (ein Kurztest der Grafikkarte, wenige Millisekunden):
 
 | Stufe | Wann | Erkennung | Besonderheiten |
 |---|---|---|---|
-| **Schwach** | immer möglich, auch ohne Grafikkarte und auf Handys | das kleine Modell von MediaPipe, gerechnet auf dem Prozessor (rund 10,7 MB, gepackt 3,4 MB) | läuft überall, rund 10 ms je Bild; sieht kein feines Haar, die Ränder sind grober |
-| **Stark, verkleinert** | mittelstarke Grafikkarte | MODNet in halber Größe (dieselben Dateien) | gutes Haar, halber Aufwand |
-| **Stark** | schnelle Grafikkarte (gemessen an einer RTX 4070: 34 ms je Bild, rund 29 Bilder in der Sekunde) | MODNet in voller Größe, gerechnet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten, kein heller Saum |
+| **Klein** (`mediapipe`) | nur ohne Grafikkarte, oder wenn die mittlere Stufe zu langsam ist | das kleine Modell von MediaPipe auf dem Prozessor (rund 10,7 MB) | läuft überall; die Ränder sind gröber |
+| **Fein** (`mediapipe-fein`, seit 0.6.0) | auf jeder echten Grafikkarte, auch der kleinen im Prozessor: die Regel auf den meisten Rechnern | das große Modell von MediaPipe, gerechnet auf der Grafikkarte über WebGL2 (zusammen rund 26 MB) | saubere Umrisse an Kopf, Haaren und Schultern |
+| **Stark** (`modnet-gross`, `modnet-klein`) | schnelle Grafikkarte (RTX 4070: 34 ms je Bild); auf einer mittelstarken in verkleinerter Größe | MODNet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten |
 
-Derselbe Feinschliff arbeitet in allen Stufen (seit dem 14.12.2026): Die Kante wird aus den
-Farben des Kamerabilds nachgezogen, die Deckkraft wird über die Zeit geglättet, wo sich das
-Bild nicht ändert (das nimmt das Flackern; an bewegten Stellen folgt sie sofort), und der
-alte Hintergrund wird aus den Randpixeln herausgerechnet (kein heller Saum). Wird der Motor
-im Lauf zu langsam, schaltet die Erkennung von selbst eine Stufe tiefer.
+Die beiden Stufen von MediaPipe rechnen nur mit 256 × 256 Pixeln. Seit 0.6.0 bekommen sie
+darum den Ausschnitt um die Person statt des ganzen Bilds; alle 20 Bilder prüft ein Blick auf
+das ganze Bild, ob jemand dazugekommen ist. Kleine Flecken weitab der Person werden entfernt.
 
-- Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (schwach: rund 10,7 MB,
-  stark: rund 48,9 MB; nginx packt beide, dann 3,4 und 29,5 MB, am 14.12.2026 gemessen). Das
-  dauert je nach Verbindung einige Sekunden. Danach muss der Browser sie nicht nochmals
-  herunterladen: Er behält sie und fragt nur nach, ob sie sich geändert hat.
+Den Feinschliff teilen sich alle Stufen: Die Kante wird aus den Farben des Kamerabilds
+nachgezogen (nur MediaPipe; MODNet liefert sie schon genauer), das Flackern wird gemittelt,
+wo sich das Bild nicht ändert, und der alte Hintergrund wird aus den Randpixeln
+herausgerechnet (kein heller Saum). Er rechnet seit 0.6.0 überwiegend im Viertel der Auflösung
+und braucht rund ein Viertel der früheren Zeit. Wird der Motor im Lauf zu langsam, schaltet
+die Erkennung von selbst eine Stufe tiefer.
+
+Gemessen am 01.01.2027 ohne Grafikkarte, an 1280 × 720. Die Zahl ist der mittlere Fehler der
+Deckkraft in Prozent (kleiner ist besser). Die ersten zwei Zeilen sind nachgestellte Szenen
+mit bekannter Lösung, die Fotos sind mit MODNet verglichen:
+
+| Aufnahme | früher (klein) | klein | fein | stark, früher | stark |
+|---|---|---|---|---|---|
+| Person bewegt sich, helles Büro | 1,66 | 0,65 | 0,85 | 1,30 | 0,44 |
+| Person bewegt sich, dunkler Raum | 1,44 | 0,60 | 0,68 | 1,37 | 0,48 |
+| Foto 1, unruhiger Grund | 2,90 | 2,33 | 0,48 | – | – |
+| Foto 2, unruhiger Grund | 1,25 | 0,73 | 0,52 | – | – |
+| Foto 3, zwei Personen | 3,21 | 2,72 | 3,17 | – | – |
+
+Beim Foto mit zwei Personen hilft das feine Modell nicht: Ein weißes Hemd vor weißer Wand
+gilt ihm zum Teil als Hintergrund.
+
+- Beim ersten Mal lädt der Browser die Erkennung vom eigenen Server (klein rund 10,7 MB, fein
+  rund 26 MB, stark rund 48,9 MB). Das dauert je nach Verbindung einige Sekunden. Danach muss
+  der Browser sie nicht nochmals herunterladen: Er behält sie und fragt nur nach, ob sie sich
+  geändert hat.
 - **Zwei Grafikkarten im Rechner** (etwa eine kleine im Prozessor und eine starke): Chrome
   nimmt von sich aus die kleine, auch wenn die Seite die starke anfragt (gemessen am
   14.12.2026 an einer RTX 4070 neben einer AMD-Einheit: WebGPU und WebGL2 bleiben bei der
@@ -548,7 +568,8 @@ im Lauf zu langsam, schaltet die Erkennung von selbst eine Stufe tiefer.
 Die Stufe lässt sich für eine Seite festlegen, in derselben Konsole:
 `localStorage.setItem('meet:hintergrund-stufe', 'modnet')` (oder `'mediapipe'`), danach die
 Seite neu laden. `localStorage.removeItem('meet:hintergrund-stufe')` stellt das Wählen
-nach Messung wieder her. Ein erzwungenes `modnet` schaltet zur Laufzeit nicht zurück.
+nach Messung wieder her. Auch `'mediapipe-fein'` geht. Eine erzwungene
+Stufe schaltet zur Laufzeit nicht zurück.
 
 ### Was bei Störungen passiert
 
@@ -564,7 +585,7 @@ nach Messung wieder her. Ein erzwungenes `modnet` schaltet zur Laufzeit nicht zu
 | „Abbrechen" während „Verbindung wird hergestellt…" | die Seite ist sofort zurück auf der Einstiegsseite. Der begonnene Beitritt läuft im Hintergrund noch kurz zu Ende und wird dann sauber getrennt (höchstens 20 Sekunden); die anderen sehen die Person höchstens kurz aufleuchten. Würde er einfach abgerissen, könnte sie als stummer Teilnehmer ohne Bild und Ton im Raum bleiben und einen Platz belegen |
 | Hintergrund lässt sich nicht einrichten | „Der Hintergrund konnte nicht geladen werden", die Wahl steht dann wieder auf „Ohne". Meist fehlt Rechenleistung oder der Browser kann kein WebAssembly |
 | Die Erkennung versagt mitten im Meeting (etwa die Grafikkarte fällt aus) | Sie lässt das Kamerabild **nicht** unverändert durch: Die anderen sehen das letzte Bild weiter statt deinem Raum. Sie versucht es nach drei Bildern eine Stufe tiefer, und nach einer halben Sekunde sagt dir ein Hinweisband: „Der Hintergrund funktioniert gerade nicht". Dann unter „Hintergrund" etwas anderes oder „Ohne" wählen. Rechnet sie wieder von selbst, verschwindet der Hinweis |
-| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Die Seite rechnet vermutlich mit der schwachen Stufe (siehe [Hintergrund](#hintergrund)): `window.__meetHintergrund` in der Konsole sagt, welche. Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
+| Hintergrund flackert, die Ränder sind unsauber, die Haare fehlen | Die Seite rechnet vermutlich mit der kleinen Stufe (siehe [Hintergrund](#hintergrund)): `window.__meetHintergrund` in der Konsole sagt, welche. Auf einem Rechner mit zwei Grafikkarten hilft die Windows-Einstellung „Hohe Leistung" für Chrome. Dazu hilft Licht von vorne; feines helles Haar vor hellem Grund bleibt schwer |
 | Vollbild des geteilten Bilds verweigert der Browser | kurzer Hinweis „Vollbild ist hier nicht möglich", verschwindet nach fünf Sekunden von selbst |
 | Die Verwaltung verlängert das Meeting, während du drin sitzt | die Restzeit in der Kopfzeile springt auf das neue Ende. Du musst nichts tun |
 
@@ -602,7 +623,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
 | Chat | bis 500 Zeichen je Nachricht. Der Verlauf liegt nur in den Browsern der Anwesenden; wer dazu- oder zurückkommt, bekommt von ihnen die letzten 500 Nachrichten. Weg, sobald alle gegangen sind | `src/client/chat.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
-| Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
+| Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
 | Zustandsprüfung der Einstiegsseite (der Punkt am Feld mit der Zahl) | 30 Anfragen je Minute und Adresse, darin höchstens sechs verschiedene Meeting-Zahlen. Dieselbe Zahl bleibt immer abfragbar | `server/app.js` (`statusLimiter`, `statusVariety`), `server/limiter.js` |
 | Falsche Meeting-Zahlen, alle Adressen zusammen | 100 je Minute, aus Beitritten und Zustandsprüfung. Danach prüft der Server kurz keine Zahl mehr („Zu viele Versuche. Bitte kurz warten."). Wer von seiner Adresse aus schon nach der richtigen Zahl gefragt hat, kommt trotzdem hinein | `wrongCodesPerMinute` in `server/config.js`, `findMeeting` in `server/app.js` |
@@ -1381,18 +1402,20 @@ Die Dateien der Erkennung liegen in `public/hintergrund/`:
 
 | Datei | Stufe | Größe | gehört ins Repository |
 |---|---|---|---|
-| `selfie_segmenter.tflite` | schwach | 250 KB | ja |
-| `wasm/` (WebAssembly von MediaPipe) | schwach | 9,4 MB | nein, kopiert `npm run build` |
+| `selfie_segmenter.tflite` | klein | 250 KB | ja |
+| `selfie_multiclass.tflite` | fein | 16,4 MB | ja |
+| `wasm/` (WebAssembly von MediaPipe) | klein und fein | 9,4 MB | nein, kopiert `npm run build` |
 | `modnet_fp32.onnx` | stark | 25,9 MB | ja |
 | `ort/` (ONNX Runtime Web 1.22.0, WebGPU) | stark | 22,3 MB | nein, kopiert `npm run build` |
-| `lizenzen/` | beide | – | ja (Lizenztexte) |
+| `lizenzen/` | alle | – | ja (Lizenztexte) |
 
-Der Browser lädt die Dateien der schwachen Stufe erst, wenn jemand einen Hintergrund wählt,
-die der starken erst, wenn der Kurztest der Grafikkarte sie empfiehlt. Für den Server braucht
+Der Browser lädt die Dateien erst, wenn jemand einen Hintergrund wählt, und nur die der
+Stufe, mit der er rechnet. Für den Server braucht
 das nichts Weiteres; die kopierten Dateien entstehen beim Bauen des Docker-Images. nginx
 packt seit dem 14.12.2026 auch `application/wasm` (`deploy/nginx-meet.conf`): Auf dem Server
 gilt das, sobald die geänderte Datei dort eingespielt ist.
-**Achtung:** Das Modell `modnet_fp32.onnx` liegt mit 26 MB im Git. Ein neuer Klon und das
+**Achtung:** Die Modelle `modnet_fp32.onnx` (26 MB) und `selfie_multiclass.tflite` (16 MB)
+liegen im Git. Ein neuer Klon und das
 Paket für den Server (`git archive`) sind entsprechend größer. Herkunft der Dateien:
 `public/hintergrund/QUELLEN.md`.
 
@@ -1445,6 +1468,9 @@ Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Gerä
 einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
 und Ton in unsichtbaren Chrome-Fenstern.
 
+- **Die feine Stufe (0.6.0) auf einer echten Grafikkarte.** Entwickelt und gemessen ist sie
+  auf einem Rechner ohne Grafikkarte; wie schnell sie auf welcher Karte läuft, ist offen. Ist
+  sie zu langsam, schaltet die Erkennung auf die kleine Stufe.
 - **Hintergrund-Erkennung mit einer echten Kamera.** Im Browser-Test ist die Person eine
   gezeichnete Figur mit Hautton, Haaren und Pullover. Vor dem Weichzeichner bleibt sie
   unverändert, vor einem Hintergrundbild steht sie weiter im Bild. Mit der schwachen Stufe
