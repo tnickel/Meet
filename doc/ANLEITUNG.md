@@ -11,7 +11,7 @@ der die Bedienung in echten Chrome-Fenstern durchspielt (`npm run test:e2e`, 320
 Prüfungen): Einstieg, Meeting-Raum, Geräte und Hintergrund, Verbindung samt Ausfall des
 Servers, Qualitätsstufen, Verwaltung und die Anordnung in elf Fenstergrößen mit 1 bis 5
 Personen. Beide laufen ohne Fehler; siehe [Automatische Tests](#automatische-tests). Die
-Hintergrund-Erkennung ist am 14.12.2026 neu gebaut und mit 0.6.0 überarbeitet worden (drei Stufen, siehe
+Hintergrund-Erkennung ist am 14.12.2026 neu gebaut und mit 0.8.0 überarbeitet worden (drei Stufen, siehe
 [Hintergrund](#hintergrund)); sie kommt mit dem nächsten Update auf den Server.
 
 Auf dem Server selbst geprüft ist, was in [Auf dem Server einrichten](#auf-dem-server-einrichten)
@@ -516,15 +516,15 @@ bevor er etwas Großes lädt (ein Kurztest der Grafikkarte, wenige Millisekunden
 | Stufe | Wann | Erkennung | Besonderheiten |
 |---|---|---|---|
 | **Klein** (`mediapipe`) | nur ohne Grafikkarte, oder wenn die mittlere Stufe zu langsam ist | das kleine Modell von MediaPipe auf dem Prozessor (rund 10,7 MB) | läuft überall; die Ränder sind gröber |
-| **Fein** (`mediapipe-fein`, seit 0.6.0) | auf jeder echten Grafikkarte, auch der kleinen im Prozessor: die Regel auf den meisten Rechnern | das große Modell von MediaPipe, gerechnet auf der Grafikkarte über WebGL2 (zusammen rund 26 MB) | saubere Umrisse an Kopf, Haaren und Schultern |
+| **Fein** (`mediapipe-fein`, seit 0.8.0) | auf jeder echten Grafikkarte, auch der kleinen im Prozessor: die Regel auf den meisten Rechnern | das große Modell von MediaPipe, gerechnet auf der Grafikkarte über WebGL2 (zusammen rund 26 MB) | saubere Umrisse an Kopf, Haaren und Schultern |
 | **Stark** (`modnet-gross`, `modnet-klein`) | schnelle Grafikkarte (RTX 4070: 34 ms je Bild); auf einer mittelstarken in verkleinerter Größe | MODNet auf der Grafikkarte (WebGPU); zusammen rund 48,9 MB, gepackt 29,5 MB | feine Haare und Kanten |
 
-Die beiden Stufen von MediaPipe rechnen nur mit 256 × 256 Pixeln. Seit 0.6.0 bekommen sie
+Die beiden Stufen von MediaPipe rechnen nur mit 256 × 256 Pixeln. Seit 0.8.0 bekommen sie
 darum den Ausschnitt um die Person statt des ganzen Bilds; alle 20 Bilder prüft ein Blick auf
 das ganze Bild, ob jemand dazugekommen ist. Die feine Stufe rechnet zusätzlich das kleine
 Modell und mittelt beide, denn sie irren sich selten an derselben Stelle.
 
-**Gegen das Flimmern** (seit 0.6.0) geht die Erkennung davon aus, dass die Person ungefähr
+**Gegen das Flimmern** (seit 0.8.0) geht die Erkennung davon aus, dass die Person ungefähr
 sitzen bleibt:
 
 - Sie merkt sich den Umriss und das Kamerabild, zu dem er gehört. Wo sich das Bild nicht
@@ -1504,7 +1504,7 @@ Absatz danach (13.12.2026). Alles unten Stehende wurde noch nie mit echten Gerä
 einem echten strengen Netz oder über längere Zeit ausprobiert, nur mit künstlichem Bild
 und Ton in unsichtbaren Chrome-Fenstern.
 
-- **Die feine Stufe (0.6.0) auf einer echten Grafikkarte.** Entwickelt und gemessen ist sie
+- **Die feine Stufe (0.8.0) auf einer echten Grafikkarte.** Entwickelt und gemessen ist sie
   auf einem Rechner ohne Grafikkarte; wie schnell sie auf welcher Karte läuft, ist offen. Ist
   sie zu langsam, schaltet die Erkennung auf die kleine Stufe.
 - **Hintergrund-Erkennung mit einer echten Kamera.** Im Browser-Test ist die Person eine
