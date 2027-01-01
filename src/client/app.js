@@ -1,6 +1,6 @@
 import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 import { request } from './api.js';
-import { $, formatChatTime, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
+import { $, formatClock, formatDateTime, formatRemaining, icon, readStoredName, storeName } from './ui.js';
 import { createConnectionMonitor, readMediaStats } from './connection.js';
 import { fitStrip, fitTiles } from './tiles.js';
 import { createCopier } from './copy.js';
@@ -1178,9 +1178,12 @@ function receiveChatMessage(payload, participant) {
 
     // Ohne Teilnehmer kommt die Nachricht vom Server: Jemand schrieb sie im Vorabchat
     const sender = participant?.name || message.name || 'Gast';
+    // Vom Server kann auch eine eigene kommen: gerade vor dem Beitritt oder in einem zweiten
+    // Fenster geschrieben
+    const own = !participant && isOwnMessage(message);
     // Schon mit dem Verlauf gekommen?
-    if (!addChatMessage({ id: message.id, name: sender, text: message.text }, false)) return;
-    if (chatEl.hidden) {
+    if (!addChatMessage({ id: message.id, name: sender, text: message.text }, own)) return;
+    if (chatEl.hidden && !own) {
         unread.add();
         updateChatBadge();
         // Für Vorlesegeräte: die Zahl allein im Zähler wird nicht vorgelesen
@@ -1338,7 +1341,7 @@ function appendChatMessage({ id, name, text, at }, own, list = chatMessages) {
     if (id) item.dataset.id = id;
     const sender = document.createElement('span');
     sender.className = 'chat-sender';
-    sender.textContent = at ? `${name} · ${formatChatTime(at)}` : name;
+    sender.textContent = at ? `${name} · ${formatDateTime(at)}` : name;
     const body = document.createElement('p');
     body.textContent = text;
     item.append(sender, body);

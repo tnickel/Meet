@@ -57,10 +57,6 @@ export const formatDateTime = (date) => {
     return `${dayFormat.format(value)}, ${clockFormat.format(value)} Uhr`;
 };
 
-// Die Uhrzeit einer Chatnachricht: heute nur "15:05 Uhr", sonst mit Tag
-export const formatChatTime = (at, now = new Date()) =>
-    new Date(at).toDateString() === new Date(now).toDateString() ? `${formatClock(at)} Uhr` : formatDateTime(at);
-
 // "1 h 05 min" | "42 min" | "unter 1 min"
 export function formatRemaining(milliseconds) {
     if (milliseconds < 60_000) return 'unter 1 min';

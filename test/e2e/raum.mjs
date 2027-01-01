@@ -252,7 +252,7 @@ export async function run({ env, t, check }) {
 
     await a.click('#toggle-chat');
     await a.waitFor(`document.querySelector('#chat-messages .chat-message:not(.own) p')?.textContent === 'Hallo aus Berlin!'`, { label: 'Anna liest die Nachricht' });
-    check('der Chat der anderen Seite zeigt Absender, Uhrzeit und Text', /^Ben · \d{2}:\d{2} Uhr$/.test(await a.evaluate(`document.querySelector('#chat-messages .chat-message:not(.own) .chat-sender').textContent`)));
+    check('der Chat der anderen Seite zeigt Absender, Datum, Uhrzeit und Text', /^Ben · \S+, \d{2}\.\d{2}\., \d{2}:\d{2} Uhr$/.test(await a.evaluate(`document.querySelector('#chat-messages .chat-message:not(.own) .chat-sender').textContent`)));
     check('das Fähnchen verschwindet beim Öffnen des Chats', (await a.evaluate(`document.getElementById('chat-badge').hidden`)) === true);
     check('das Schließen-Kreuz des Chats ist groß genug für einen Finger (44 px)', await a.evaluate(`(() => { const r = document.getElementById('chat-close').getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })()`));
     check('Bedienleiste und Chat-Feld tragen Namen für Vorlesegeräte', await a.evaluate(`document.querySelector('.controls').getAttribute('aria-label') === 'Bedienung' && document.getElementById('chat-input').getAttribute('aria-label') === 'Nachricht'`));
@@ -483,6 +483,12 @@ export async function run({ env, t, check }) {
     // Das x an eigenen Nachrichten: weg bei allen, drinnen wie draußen
     const removable = (page, list) => page.evaluate(`[...document.querySelectorAll('${list} .chat-message')].filter((el) => el.querySelector('.chat-remove')).map((el) => el.querySelector('p').textContent).join(' | ')`);
     check('ein x haben nur die eigenen Nachrichten', (await removable(dora, '#chat-messages')) === 'Wann hast du Zeit? | Komm rein', await removable(dora, '#chat-messages'));
+    // Dieselbe Person schreibt in einem zweiten Fenster vorab: Im Raum kommt es vom Server
+    await dora.evaluate(`fetch('/api/meetings/' + document.getElementById('code-input').value + '/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: localStorage.getItem('meet:chat-kennzeichen') + '-zweites', name: 'Dora', text: 'Zweites Fenster', key: localStorage.getItem('meet:chat-schluessel') }) }).then((response) => response.status)`);
+    await inChat(dora, 4);
+    check('eine eigene Nachricht aus einem anderen Fenster steht als eigene da, mit x', (await texts(dora)).endsWith('eigene Zweites Fenster') && (await removable(dora, '#chat-messages')).endsWith('Zweites Fenster'), await texts(dora));
+    await dora.click('#chat-messages .chat-message:last-child .chat-remove');
+    await inChat(dora, 3);
     await dora.type('#chat-input', 'Vertipt');
     await dora.evaluate(`document.getElementById('chat-form').requestSubmit()`);
     await inChat(dora, 4);
