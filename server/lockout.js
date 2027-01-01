@@ -1,4 +1,4 @@
-// Schutz der Anmeldung vor dem Durchprobieren von Passwörtern, nur im Speicher.
+// Schutz vor dem Durchprobieren von Passwörtern und Meeting-Zahlen, nur im Speicher.
 // Für einen einzelnen Server-Prozess mit einem Verwalter reicht das aus.
 
 // Wartezeit nach Fehlern eines einzelnen Urhebers (einer Adresse): `free` Versuche sind
@@ -11,9 +11,15 @@
 // nach ihrem Ergebnis: Schickt jemand hundert Anfragen auf einmal, bekämen sonst alle
 // hundert eine Prüfung, weil beim Eintreffen noch keine fehlgeschlagen ist. Laufende
 // Prüfungen zählen deshalb mit.
+//
+// Für Meeting-Zahlen gibt es feste Stufen (`steps`, in Millisekunden) statt der
+// Verdopplung, siehe wait und miss: Je `free` falsche Zahlen folgt die nächste Sperre, nach
+// der letzten Stufe immer wieder diese. Dort ist die Prüfung sofort fertig, enter, fail und
+// pass braucht es dafür nicht.
 export class Lockout {
-    constructor({ free = 3, baseMs = 30_000, maxMs = 15 * 60_000, memoryMs = 60 * 60_000, maxKeys = 10_000 } = {}) {
+    constructor({ free = 3, baseMs = 30_000, maxMs = 15 * 60_000, memoryMs = 60 * 60_000, maxKeys = 10_000, steps = [] } = {}) {
         this.free = free;
+        this.steps = steps;
         this.baseMs = baseMs;
         this.maxMs = maxMs;
         this.memoryMs = memoryMs;
@@ -61,6 +67,36 @@ export class Lockout {
         this.entries.delete(key);
     }
 
+    // Stufen: Restzeit der Sperre in Millisekunden, 0 heißt frei. Legt keinen Eintrag an
+    wait(key, now = Date.now()) {
+        const entry = this.entries.get(key);
+        return entry ? Math.max(0, entry.lockedUntil - now) : 0;
+    }
+
+    // Stufen: Meldet einen falschen Wert. Derselbe Wert zählt nur einmal, er verrät ja
+    // nichts Neues (die Einstiegsseite fragt ihre Zahl alle 15 Sekunden ab). Liefert die
+    // Sperre, die ab jetzt gilt (waitMs, 0 = keine), und die wievielte es ist (stage).
+    // Ein richtiger Wert löscht nichts: Sonst könnte ein Rater mit einer Zahl, die er
+    // kennt, seine Fehler immer wieder zurücksetzen. Vergessen wird erst, wenn `memoryMs`
+    // nach dem letzten Fehler und dem Ende der letzten Sperre nichts war.
+    miss(key, value, now = Date.now()) {
+        let entry = this.entryFor(key, now);
+        if (now - Math.max(entry.last, entry.lockedUntil) >= this.memoryMs) {
+            this.entries.delete(key);
+            entry = this.entryFor(key, now);
+        }
+        if (entry.values.has(value)) return { waitMs: 0, stage: entry.stage };
+        entry.values.add(value);
+        entry.failures += 1;
+        entry.last = now;
+        if (entry.failures < this.free) return { waitMs: 0, stage: entry.stage };
+        entry.failures = 0;
+        entry.waitMs = this.steps[Math.min(entry.stage, this.steps.length - 1)];
+        entry.stage += 1;
+        entry.lockedUntil = now + entry.waitMs;
+        return { waitMs: entry.waitMs, stage: entry.stage };
+    }
+
     // Der Eintrag eines Urhebers, neu angelegt, wenn es ihn noch nicht gibt
     entryFor(key, now) {
         const known = this.entries.get(key);
@@ -75,7 +111,7 @@ export class Lockout {
             }
             this.entries.delete(oldest);
         }
-        const entry = { failures: 0, pending: 0, waitMs: 0, lockedUntil: 0, last: now };
+        const entry = { failures: 0, pending: 0, waitMs: 0, lockedUntil: 0, last: now, stage: 0, values: new Set() };
         this.entries.set(key, entry);
         return entry;
     }

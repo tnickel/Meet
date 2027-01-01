@@ -41,6 +41,11 @@ const sirenMessage = $('#siren-message');
 const sirenNote = $('#siren-note');
 const sirenSave = $('#siren-save');
 const sirenTest = $('#siren-test');
+// Die Karte „Schutz vor Durchprobieren"
+const lockForm = $('#lock-form');
+const lockMessage = $('#lock-message');
+const lockNote = $('#lock-note');
+const lockSave = $('#lock-save');
 
 let currentLink = '';
 let maxParticipants = 0;
@@ -92,6 +97,7 @@ function showDashboard(signedIn) {
     }
     loadMeetings();
     loadSiren();
+    loadCodeLock();
 }
 
 function setText(element, message) {
@@ -493,4 +499,44 @@ sirenTest.addEventListener('click', async () => {
     if (response.status === 401) return showDashboard(false);
     if (!response.ok) return setText(sirenMessage, response.data?.error || 'Der Probeton ließ sich nicht senden.');
     setText(sirenNote, 'Probeton gesendet.');
+});
+
+// ─── Schutz vor Durchprobieren der Meeting-Zahlen ───────────────────────────
+
+// Trägt die gespeicherten Werte ins Formular ein
+function showCodeLock(codeLock) {
+    $('#lock-enabled').checked = codeLock.enabled;
+    $('#lock-free').value = String(codeLock.free);
+    $('#lock-first').value = String(codeLock.firstMinutes);
+    $('#lock-second').value = String(codeLock.secondMinutes);
+    $('#lock-long').value = String(codeLock.longHours);
+    $('#lock-memory').value = String(codeLock.memoryHours);
+}
+
+async function loadCodeLock() {
+    const response = await request('GET', '/api/admin/code-lock');
+    if (response.status === 401) return showDashboard(false);
+    if (!response.ok) return setText(lockMessage, 'Die Einstellungen der Sperre konnten nicht geladen werden.');
+    setText(lockMessage, null);
+    showCodeLock(response.data.codeLock);
+}
+
+lockForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    lockSave.disabled = true;
+    setText(lockMessage, null);
+    setText(lockNote, null);
+    const response = await request('PUT', '/api/admin/code-lock', {
+        enabled: $('#lock-enabled').checked,
+        free: $('#lock-free').value,
+        firstMinutes: $('#lock-first').value,
+        secondMinutes: $('#lock-second').value,
+        longHours: $('#lock-long').value,
+        memoryHours: $('#lock-memory').value,
+    });
+    lockSave.disabled = false;
+    if (response.status === 401) return showDashboard(false);
+    if (!response.ok) return setText(lockMessage, response.data?.error || 'Die Einstellungen konnten nicht gespeichert werden.');
+    showCodeLock(response.data.codeLock);
+    setText(lockNote, response.data.codeLock.enabled ? 'Gespeichert: Die Sperre ist eingeschaltet.' : 'Gespeichert: Die Sperre ist ausgeschaltet, alle Sperren sind aufgehoben.');
 });

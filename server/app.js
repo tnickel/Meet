@@ -45,8 +45,49 @@ const waitText = (ms) => {
     const seconds = Math.max(1, Math.ceil(ms / 1000));
     if (seconds < 60) return `${seconds} Sekunden`;
     const minutes = Math.round(seconds / 60);
+    if (minutes >= 120) return `${Math.round(minutes / 60)} Stunden`;
     return `${minutes} Minute${minutes === 1 ? '' : 'n'}`;
 };
+
+// Eine ganze Zahl aus einem Formular, in ihren Grenzen; ohne lesbare Zahl die Vorgabe
+const wholeNumber = (value, fallback, min, max) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isNaN(parsed) ? fallback : Math.min(max, Math.max(min, parsed));
+};
+
+// ─── Sperre gegen das Durchprobieren von Meeting-Zahlen ──────
+// Je Adresse (bei IPv6: je Adressblock): Nach `free` verschiedenen falschen Zahlen ist sie
+// erst kurz gesperrt, nach weiteren `free` länger, danach jedes Mal lange (siehe Lockout).
+// Die Einstellungen stehen in der Datei der Meetings (MeetingStore, Gruppe 'codeLock') und
+// lassen sich in der Verwaltung ändern.
+export const CODE_LOCK_DEFAULTS = {
+    enabled: true,
+    free: 3,
+    firstMinutes: 5,
+    secondMinutes: 60,
+    longHours: 24,
+    memoryHours: 24,
+};
+
+// Bringt die Einstellungen in ihre Grenzen; fehlende bekommen die Vorgaben
+export function normalizeCodeLock(input = {}) {
+    const whole = (name, max) => wholeNumber(input[name], CODE_LOCK_DEFAULTS[name], 1, max);
+    return {
+        enabled: typeof input.enabled === 'boolean' ? input.enabled : CODE_LOCK_DEFAULTS.enabled,
+        free: whole('free', 20),
+        firstMinutes: whole('firstMinutes', 1440),
+        secondMinutes: whole('secondMinutes', 1440),
+        longHours: whole('longHours', 720),
+        memoryHours: whole('memoryHours', 720),
+    };
+}
+
+// Dieselben Einstellungen, wie Lockout sie braucht
+const codeLockOptions = (settings) => ({
+    free: settings.free,
+    steps: [settings.firstMinutes * 60_000, settings.secondMinutes * 60_000, settings.longHours * 60 * 60_000],
+    memoryMs: settings.memoryHours * 60 * 60_000,
+});
 
 // ─── Sirene (Homey-Webhook) ──────────────────────────────────
 // Betritt jemand ein laufendes Meeting, ruft Meet den Webhook von Homey auf:
@@ -70,10 +111,6 @@ const SIREN_LIMITS = { repeatMax: 5, cooldownMaxSeconds: 3600, tagMaxLength: 60,
 export function normalizeSiren(input = {}) {
     const errors = [];
     const text = (value) => (typeof value === 'string' ? value.trim() : '');
-    const whole = (value, fallback, min, max) => {
-        const parsed = Number.parseInt(value, 10);
-        return Number.isNaN(parsed) ? fallback : Math.min(max, Math.max(min, parsed));
-    };
 
     const homeyId = text(input.homeyId);
     const event = text(input.event) || SIREN_DEFAULTS.event;
@@ -84,8 +121,8 @@ export function normalizeSiren(input = {}) {
         homeyId,
         event,
         tag,
-        repeat: whole(input.repeat, SIREN_DEFAULTS.repeat, 1, SIREN_LIMITS.repeatMax),
-        cooldownSeconds: whole(input.cooldownSeconds, SIREN_DEFAULTS.cooldownSeconds, 0, SIREN_LIMITS.cooldownMaxSeconds),
+        repeat: wholeNumber(input.repeat, SIREN_DEFAULTS.repeat, 1, SIREN_LIMITS.repeatMax),
+        cooldownSeconds: wholeNumber(input.cooldownSeconds, SIREN_DEFAULTS.cooldownSeconds, 0, SIREN_LIMITS.cooldownMaxSeconds),
     };
 
     // Die Homey-ID und das Event werden Teil des Pfads: nur Buchstaben, Ziffern, - und _
@@ -229,10 +266,22 @@ export function createApp({
     // Der kommt mit dieser Zahl weiter hinein, etwa nach einem Verbindungsabbruch
     const wrongCodes = new RateLimiter({ windowMs: 60_000, max: config.limits.wrongCodesPerMinute });
     const knownCodes = new Set();
-    // Sucht das Meeting zu einer Zahl. Eine unbekannte zählt (countMiss) als falsche. Wirft
-    // 429, solange die Grenze erreicht ist
+    // Die Sperre je Adresse nach wenigen falschen Zahlen, mit den Zeiten aus der Verwaltung
+    let codeLockSettings = normalizeCodeLock(store.getSetting('codeLock'));
+    const codeLock = new Lockout(codeLockOptions(codeLockSettings));
+    // Sucht das Meeting zu einer Zahl. Eine unbekannte zählt als falsche, für die Sperre der
+    // Adresse jede verschiedene einmal, für die gemeinsame Grenze mit countMiss. Wirft 429,
+    // solange die Adresse gesperrt oder die gemeinsame Grenze erreicht ist. Jeder Weg, der
+    // verrät, ob es eine Zahl gibt, muss hier durch
     const findMeeting = (code, ip, res, { countMiss = true } = {}) => {
-        const pair = `${addressKey(ip)} ${code}`;
+        const key = addressKey(ip);
+        const pair = `${key} ${code}`;
+        const lockedMs = codeLockSettings.enabled ? codeLock.wait(key, now()) : 0;
+        if (lockedMs > 0 && !knownCodes.has(pair)) {
+            const retryAfterSec = Math.ceil(lockedMs / 1000);
+            res.set('Retry-After', String(retryAfterSec));
+            throw new ApiError(429, `Zu viele falsche Meeting-Zahlen. Bitte ${waitText(lockedMs)} warten.`, { retryAfterSec });
+        }
         const limit = wrongCodes.check(EVERYONE, now());
         if (!limit.allowed && !knownCodes.has(pair)) {
             res.set('Retry-After', String(limit.retryAfterSec));
@@ -243,13 +292,19 @@ export function createApp({
         if (meeting) {
             if (knownCodes.size >= 10_000) knownCodes.clear();
             knownCodes.add(pair);
-        } else if (countMiss) {
+            return meeting;
+        }
+        if (codeLockSettings.enabled) {
+            const { waitMs, stage } = codeLock.miss(key, code, now());
+            if (waitMs > 0) log.warn(`Meeting-Zahlen: Adresse für ${waitText(waitMs)} gesperrt, ${stage}. Sperre nach je ${codeLockSettings.free} falschen Zahlen (${ip})`);
+        }
+        if (countMiss) {
             wrongCodes.hit(EVERYONE, now());
             if (!wrongCodes.check(EVERYONE, now()).allowed) {
                 log.warn(`Meeting-Zahlen werden kurz nicht mehr geprüft: ${config.limits.wrongCodesPerMinute} falsche in einer Minute, alle Adressen zusammen`);
             }
         }
-        return meeting;
+        return undefined;
     };
     const addressLock = new Lockout(LOGIN_LOCK.address);
     const everywhereLock = new ManyAddresses(LOGIN_LOCK.everywhere);
@@ -737,6 +792,26 @@ export function createApp({
             }
             log.info(`Probeton der Sirene gesendet (Event ${siren.event})`);
             res.json({ ok: true });
+        }),
+    );
+
+    // ─── Admin: Sperre gegen das Durchprobieren ──────────────
+
+    app.get('/api/admin/code-lock', requireAdmin, (_req, res) => {
+        res.json({ codeLock: codeLockSettings });
+    });
+
+    // Neue Zeiten gelten ab der nächsten Sperre; eine laufende behält ihr Ende. Ausschalten
+    // hebt alle Sperren auf
+    app.put(
+        '/api/admin/code-lock',
+        requireAdmin,
+        handle(async (req, res) => {
+            codeLockSettings = normalizeCodeLock(store.setSetting('codeLock', normalizeCodeLock(req.body || {})));
+            Object.assign(codeLock, codeLockOptions(codeLockSettings));
+            if (!codeLockSettings.enabled) codeLock.entries.clear();
+            log.info(`Sperre gegen das Durchprobieren von Meeting-Zahlen ${codeLockSettings.enabled ? 'eingeschaltet' : 'ausgeschaltet'}`);
+            res.json({ codeLock: codeLockSettings });
         }),
     );
 

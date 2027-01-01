@@ -28,8 +28,9 @@ Bedienung, Regeln, Server-Einrichtung Schritt für Schritt, Betrieb und Fehlerbe
 - Auf langsamer Leitung bleibt „Teilnehmen" gesperrt und zeigt, dass die Seite noch
   lädt: Ein Klick vorher lud die Seite neu und begann den Download von vorn. nginx
   liefert die Programmdatei gepackt aus (654 KB als rund 180 KB)
-- Schutz vor dem Erraten der Meeting-Zahl: Grenzen je Adresse und für alle Adressen
-  zusammen (100 falsche Zahlen je Minute)
+- Schutz vor dem Erraten der Meeting-Zahl: Nach 3 falschen Zahlen ist die Adresse 5
+  Minuten gesperrt, dann 60 Minuten, dann jeweils 24 Stunden (in der Verwaltung
+  einstellbar); dazu eine Grenze für alle Adressen zusammen (100 falsche je Minute)
 - Höchstens 5 Personen pro Meeting, von LiveKit serverseitig durchgesetzt
 - Mikrofon, Kamera, Bildschirm teilen (mit Ton des geteilten Tabs, Vollbild des
   geteilten Bilds), Text-Chat, Geräteauswahl mit Anzeige, ob das Mikrofon etwas
@@ -208,7 +209,7 @@ server/            Backend: Anmeldung, Meetings, Zugangstoken, automatisches Bee
   scheduler.js     schließt Meetings nach Ablauf des Zeitraums, sobald niemand mehr drin ist
   livekit.js       Räume anlegen, zählen, löschen, Token ausstellen, Ende des Meetings in den Raum geben
   auth.js          Passwort-Hash und Anmeldungssitzung
-  lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen
+  lockout.js       Wartezeiten nach fehlgeschlagenen Anmeldungen, Sperren nach falschen Meeting-Zahlen
   logger.js        Protokoll mit Zeitstempel und Ebene
   version.js       Versionsnummer (aus package.json) und Stand (aus build.json)
 src/client/        Quelltext der Seiten, wird nach public/js/ gebündelt

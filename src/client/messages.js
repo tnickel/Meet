@@ -19,7 +19,8 @@ export function joinErrorMessage({ status, data }) {
             // „voll" oder: Die Verwaltung hat den Zutritt beendet; der Server sagt es genauer
             return data?.error || 'Dieses Meeting ist voll.';
         case 429:
-            return 'Zu viele Versuche. Bitte kurz warten.';
+            // Bei einer Sperre nach falschen Zahlen nennt der Server die Wartezeit
+            return (data?.retryAfterSec && data.error) || 'Zu viele Versuche. Bitte kurz warten.';
         case 503:
             return 'Der Meetingserver ist gerade nicht erreichbar. Bitte in wenigen Sekunden erneut versuchen.';
         case 0:
