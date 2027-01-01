@@ -240,8 +240,14 @@ export async function run({ env, t, check }) {
     check('Weichzeichner: das Bild läuft weiter', weichBild?.videoWidth > 0 && weichBild.frames > 0, JSON.stringify(weichBild));
     check('Weichzeichner: die Wahl ändert nur das eigene Bild, nicht das der anderen', (await picture(a, 'Ben'))?.backgroundSharpness > 2, JSON.stringify(await picture(a, 'Ben')));
 
-    // ─── Feineinstellung ───
-    await a.click('#hintergrund-fein summary');
+    // ─── Filter und Feineinstellung ───
+    // Der Filter ist zu sehen, sobald das Fenster offen ist (am 01.01.2027 gemeldet: Er stand
+    // unter dem eigenen Bild, und niemand fand ihn), und wer ihn wechselt, sieht gleich das eigene Bild
+    const filter = JSON.parse(await a.evaluate(`(() => { const el = document.getElementById('hintergrund-stufe'); const r = el.getBoundingClientRect(); return JSON.stringify({ gerollt: document.getElementById('hintergrund-inhalt').scrollTop, zu: !document.getElementById('hintergrund-fein').open, sichtbar: r.top >= 0 && r.bottom <= innerHeight && el === document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), wert: el.value, hinweis: document.getElementById('hintergrund-stufe-hinweis').textContent }); })()`));
+    check('Filter: im geöffneten Fenster ohne Rollen und Aufklappen zu sehen', filter.gerollt === 0 && filter.zu && filter.sichtbar && filter.wert === HINTERGRUND_STUFE && filter.hinweis.length > 0, JSON.stringify(filter));
+    if (process.env.MEET_BILD) await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-offen.png'));
+    await a.evaluate(`document.getElementById('hintergrund-stufe').dispatchEvent(new Event('change', { bubbles: true }))`);
+    await a.waitFor(`document.getElementById('hintergrund-fein').open`, { label: 'Wechsel des Filters klappt das eigene Bild auf' });
     const fein = () =>
         a
             .evaluate(
@@ -255,17 +261,17 @@ export async function run({ env, t, check }) {
     const ausgang = () =>
         a
             .evaluate(
-                `(() => { const inhalt = document.getElementById('hintergrund-inhalt'); inhalt.scrollTop = inhalt.scrollHeight; const frei = (id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }; return JSON.stringify({ gerollt: inhalt.scrollTop > 0, kreuz: frei('hintergrund-close'), fertig: frei('hintergrund-fertig'), vorgabe: frei('hintergrund-vorgabe'), breite: document.getElementById('hintergrund-dialog').scrollWidth <= document.getElementById('hintergrund-dialog').clientWidth, fenster: innerWidth + 'x' + innerHeight }); })()`,
+                `(() => { const inhalt = document.getElementById('hintergrund-inhalt'); inhalt.scrollTop = inhalt.scrollHeight; const frei = (id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }; return JSON.stringify({ gerollt: inhalt.scrollTop > 0, kreuz: frei('hintergrund-close'), fertig: frei('hintergrund-fertig'), filter: frei('hintergrund-stufe'), vorgabe: frei('hintergrund-vorgabe'), breite: document.getElementById('hintergrund-dialog').scrollWidth <= document.getElementById('hintergrund-dialog').clientWidth, fenster: innerWidth + 'x' + innerHeight }); })()`,
             )
             .then((text) => JSON.parse(text));
     const unten = await ausgang();
-    check('Feineinstellung, ganz nach unten gerollt: Kreuz und „Übernehmen und schließen" bleiben sichtbar', unten.gerollt && unten.kreuz && unten.fertig && unten.vorgabe && unten.breite, JSON.stringify(unten));
+    check('Feineinstellung, ganz nach unten gerollt: Kreuz, Filter und „Übernehmen und schließen" bleiben sichtbar', unten.gerollt && unten.filter && unten.kreuz && unten.fertig && unten.vorgabe && unten.breite, JSON.stringify(unten));
     if (process.env.MEET_BILD) await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-gerollt.png'));
     for (const [name, breite, hoehe] of [['Handy hochkant', 390, 700], ['Handy quer', 844, 390]]) {
         await a.setViewport(breite, hoehe, { phone: true });
         await sleep(300);
         const handy = await ausgang();
-        check(`Feineinstellung, ${name}: Kreuz und „Übernehmen und schließen" bleiben auch gerollt sichtbar`, handy.gerollt && handy.kreuz && handy.fertig && handy.vorgabe && handy.breite, JSON.stringify(handy));
+        check(`Feineinstellung, ${name}: Kreuz, Filter und „Übernehmen und schließen" bleiben auch gerollt sichtbar`, handy.gerollt && handy.filter && handy.kreuz && handy.fertig && handy.vorgabe && handy.breite, JSON.stringify(handy));
         if (process.env.MEET_BILD) await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, `-${breite}.png`));
     }
     await a.setViewport(1280, 820);
@@ -316,7 +322,7 @@ export async function run({ env, t, check }) {
         check(`fertige Lösung „${wert}": rechnet nach dem Verstellen des Weichzeichners ohne Fehler weiter`, (await erkennung(a)).fehler === erst.fehler);
         await a.evaluate(`localStorage.removeItem('meet:hintergrund-regler'); document.getElementById('regler-unschaerfe').value = 12; document.getElementById('regler-unschaerfe').dispatchEvent(new Event('input', { bubbles: true }))`);
         if (process.env.MEET_BILD && wert === 'litematte') {
-            await a.evaluate(`document.getElementById('hintergrund-stufe').scrollIntoView({ block: 'center' })`);
+            await a.evaluate(`document.getElementById('hintergrund-fein').scrollIntoView({ block: 'start' })`);
             await a.screenshot(process.env.MEET_BILD.replace(/\.png$/, '-fertig.png'));
         }
     }

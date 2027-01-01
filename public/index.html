@@ -195,6 +195,15 @@
                 <h2 id="hintergrund-title">Hintergrund</h2>
                 <button class="icon-button" type="button" id="hintergrund-close" data-icon="close" aria-label="Schließen"></button>
             </div>
+            <!-- Steht fest über dem Inhalt: So ist der Filter beim Öffnen gleich zu sehen und beim
+                 Vergleichen neben dem eigenen Bild immer zur Hand -->
+            <div class="dialog-filter">
+                <label>
+                    <span class="field-label">Filter</span>
+                    <select class="input" id="hintergrund-stufe" aria-describedby="hintergrund-stufe-hinweis"></select>
+                </label>
+                <p class="dialog-hinweis" id="hintergrund-stufe-hinweis"></p>
+            </div>
             <div class="dialog-inhalt" id="hintergrund-inhalt">
                 <p class="dialog-hinweis">Was hinter dir zu sehen ist, bei allen im Meeting.</p>
                 <div class="hintergrund-grid" id="hintergrund-grid" role="radiogroup" aria-label="Hintergrund"></div>
@@ -206,12 +215,7 @@
                         <video id="hintergrund-bild" autoplay playsinline muted></video>
                         <p class="feineinstellung-stand" id="hintergrund-stand"></p>
                     </div>
-                    <p class="dialog-hinweis">Jede Änderung wirkt sofort und bleibt in diesem Browser gespeichert.</p>
-                    <label class="field">
-                        <span class="field-label">Filter</span>
-                        <select class="input" id="hintergrund-stufe" aria-describedby="hintergrund-stufe-hinweis"></select>
-                    </label>
-                    <p class="dialog-hinweis feineinstellung-filter" id="hintergrund-stufe-hinweis"></p>
+                    <p class="dialog-hinweis" id="hintergrund-regler-hinweis"></p>
                     <div id="hintergrund-regler"></div>
                     <div class="dialog-actions">
                         <button class="btn btn-secondary btn-small" type="button" id="hintergrund-werte">Werte kopieren</button>

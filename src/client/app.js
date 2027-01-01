@@ -1433,6 +1433,7 @@ for (const button of [$('#hintergrund-close'), $('#hintergrund-fertig')]) button
 async function openHintergrund() {
     hintergrundDialog.showModal();
     renderHintergrundGrid();
+    syncHintergrundRegler();
     if (hintergrundFein.open) startHintergrundBild();
     try {
         const entries = await hintergrund.loadCatalog();
@@ -1520,10 +1521,12 @@ async function chooseHintergrund(value) {
     const applied = hintergrund.select(value);
     renderHintergrundGrid();
     syncHintergrund();
+    syncHintergrundRegler();
     const ok = await applied;
     // Nach einem Fehlschlag steht die Wahl wieder auf „aus": Auswahl und Schaltfläche folgen
     renderHintergrundGrid();
     syncHintergrund();
+    syncHintergrundRegler();
     return ok;
 }
 
@@ -1586,7 +1589,8 @@ function syncHintergrundRegler() {
         field.classList.toggle('aus', input.disabled);
     }
     hintergrundStufe.value = hintergrund.stage;
-    $('#hintergrund-stufe-hinweis').textContent = fertig ? `${hint} Die grauen Regler gelten nur für die eigene Erkennung.` : hint;
+    $('#hintergrund-stufe-hinweis').textContent = hintergrund.choice.typ === 'aus' ? `${hint} Wirkt, sobald du unten einen Hintergrund wählst.` : hint;
+    $('#hintergrund-regler-hinweis').textContent = fertig ? 'Die grauen Regler gelten nur für die eigene Erkennung.' : 'Jede Änderung wirkt sofort und bleibt in diesem Browser gespeichert.';
 }
 
 // Zeigt das eigene Bild und einmal je Sekunde, was die Erkennung gerade leistet
@@ -1633,6 +1637,8 @@ hintergrundFein.addEventListener('toggle', () => {
 });
 hintergrundDialog.addEventListener('close', stopHintergrundBild);
 hintergrundStufe.addEventListener('change', async () => {
+    // Gleich das eigene Bild zeigen, damit man sieht, was der Filter bewirkt
+    if (hintergrund.choice.typ !== 'aus') hintergrundFein.open = true;
     await hintergrund.setStage(hintergrundStufe.value);
     syncHintergrundRegler();
 });

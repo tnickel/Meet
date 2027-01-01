@@ -590,8 +590,8 @@ Vorgaben stehen in `TUNING` und `DEFAULT_STAGE` in `src/client/background.js`.
 #### Fertige Lösungen zum Vergleichen
 
 Seit 0.12.0 stehen unter „Filter" neben der eigenen Erkennung vier fertige, kostenlose Lösungen
-aus dem Netz. Umschalten geht mitten im Meeting, das Bild daneben zeigt gleich, was die anderen
-sehen. Jede bringt ihr eigenes Modell und ihre eigene Glättung mit, darum sind die Regler
+aus dem Netz. Die Auswahl steht seit 0.12.2 fest oben im Fenster „Hintergrund". Umschalten geht
+mitten im Meeting; dabei klappt das eigene Bild auf und zeigt gleich, was die anderen sehen. Jede bringt ihr eigenes Modell und ihre eigene Glättung mit, darum sind die Regler
 grau; nur die Stärke des Weichzeichners gilt auch für sie (außer bei LiteMatte).
 
 | Filter | Was es ist | Lädt einmalig | Braucht |
