@@ -498,4 +498,5 @@ export async function run({ env, t, check }) {
     await t.leave(dora);
     await dora.waitFor(`document.querySelectorAll('#pre-chat-messages .chat-message').length === 3`, { label: 'nach dem Verlassen ist der Chat wieder auf der Einstiegsseite' });
     check('permanentes Meeting: der Chat bleibt, auch wenn alle gegangen sind', (await preChat(dora)) === 'eigene Dora: Wann hast du Zeit? | Emil: Jetzt gleich! | eigene Dora: Komm rein', await preChat(dora));
+    check('auf der Einstiegsseite haben alle eigenen Nachrichten ein x', (await removable(dora, '#pre-chat-messages')) === 'Wann hast du Zeit? | Komm rein', await removable(dora, '#pre-chat-messages'));
 }

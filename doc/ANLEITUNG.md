@@ -670,7 +670,7 @@ wenn der Browser danach fragt. Der Link gilt nur im genannten Zeitraum.
 | Geplante, laufende und permanente Meetings zusammen | höchstens 50 | `server/config.js` (`limits`) |
 | Name | 1 bis 40 Zeichen, für alle Teilnehmer sichtbar, wird nicht gespeichert. Eine Ausnahme: Wer vor dem Anfang eines Meetings anklopft, wird bei diesem Meeting festgehalten – höchstens zehn Namen mit erster und letzter Uhrzeit und Zahl der Versuche, dazu die Gesamtzahl der Versuche. Sichtbar nur in der Verwaltung und im Protokoll, weg mit dem Meeting | `EARLY_VISITOR_LIMIT` in `server/meetings.js` (`recordEarlyVisit`) |
 | Titel | bis 80 Zeichen, nur in der Verwaltung sichtbar | – |
-| Chat | bis 500 Zeichen je Nachricht, die neuesten 500 Nachrichten bleiben auf dem Server, bis das Meeting endet. Je Minute und Adresse 60-mal lesen und 30-mal schreiben oder entfernen; falsche Zahlen zählen wie beim Beitritt | `chatTextMaxLength`, `chatMaxMessages` in `server/config.js`, `findChatMeeting` in `server/app.js` |
+| Chat | bis 500 Zeichen je Nachricht, die neuesten 500 Nachrichten bleiben auf dem Server, bis das Meeting endet. Je Minute und Adresse 60-mal lesen und 30-mal schreiben oder entfernen; falsche Zahlen zählen wie beim Beitritt, wer schon beitrat, wird davon nicht gebremst | `chatTextMaxLength`, `chatMaxMessages` in `server/config.js`, `findChatMeeting` in `server/app.js` |
 | Eigenes Hintergrundbild | höchstens 25 MB, wird auf 1280 Pixel verkleinert, bleibt im eigenen Browser | `OWN_IMAGE_MAX_BYTES` in `src/client/app.js` |
 | Stufen der Hintergrund-Erkennung | Kurztest der Grafikkarte ab 10 000 GFLOP/s: MODNet in voller Größe; ab 4 000: verkleinert; darunter oder ohne WebGPU: MediaPipe fein, ohne echte Grafikkarte klein. Zur Laufzeit zurück, wenn das Erkennen im Mittel länger als 60 ms braucht (fein: 45 ms; zehn Bilder am Stück) oder ein Bild länger als 500 ms. Ein erzwungener Motor (`meet:hintergrund-stufe`) schaltet nie zurück | `src/client/hintergrund/stufe.js` |
 | Beitrittsversuche | 20 je Minute und Adresse; nginx lässt zudem höchstens 5 Anfragen je Sekunde und Adresse zum Beitritt durch | `server/app.js`, `deploy/nginx-meet.conf`, `deploy/nginx-meet-limits.conf` |
@@ -1377,6 +1377,8 @@ Erster Anlaufpunkt sind immer die Protokolle: `docker compose logs --tail=100 ap
   eine Nachricht entfernt. Wer die Meeting-Zahl kennt, kann ihn lesen und unter jedem Namen darin
   schreiben, wie im Meeting selbst. Entfernen kann eine Nachricht nur der
   Browser, der sie schrieb: Er hat einen geheimen Schlüssel, der Server nur dessen Hash.
+  Ausnahme sind Nachrichten aus Version 0.9.0: Sie haben keinen Schlüssel, der Server prüft
+  bei ihnen nicht, wer sie entfernt.
   Die Liste der Teilnehmer, Ton und Bild werden nicht gespeichert.
 - **Die Zustandsprüfung der Einstiegsseite ist öffentlich** (der Punkt am Feld mit der
   Zahl): Zu einer Zahl sagt sie, ob es ein Meeting gibt und von wann bis
