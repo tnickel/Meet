@@ -251,7 +251,7 @@ Browser Meldungen auftraten, `meldungen-im-browser.json` mit ihrem Wortlaut.
 - Der Titel ist nur in der Verwaltung sichtbar, Gäste sehen ihn nie.
 - **Wer vor dem Anfang anklopfte:** Hat jemand versucht beizutreten, bevor das Meeting
   begann, steht bei diesem Meeting unter der Zahl eine gelbe Zeile: „Vor Beginn versucht:
-  Anna Schmidt (2×, zuletzt 18:49 Uhr), Ben Schneider (18:49 Uhr)". Sie bleibt stehen,
+  Anna Schmidt (2×, zuletzt 18:49 Uhr), Lena Schneider (18:49 Uhr)". Sie bleibt stehen,
   auch wenn das Meeting inzwischen läuft oder vorbei ist, und verschwindet mit dem
   Meeting. Es stehen höchstens zehn Namen darin, in der Reihenfolge des ersten Versuchs;
   waren es mehr Personen, steht am Ende, wie viele Versuche es insgesamt waren. So siehst
@@ -336,6 +336,8 @@ Anfang steht dort, wann das Meeting beginnt; nach dem Ende „Dieses Meeting ist
 ### Im Meeting
 
 ![Meeting-Raum mit zwei Personen](bilder/meeting-raum.png)
+
+*Anna und Lena sind mit KI erzeugte Personen. Für die Bilder dieser Anleitung kam ihr Foto statt der gezeichneten Testfigur in die Kamera; ein Lauf von `npm run test:bilder` zeigt wieder die gezeichneten Figuren.*
 
 Oben stehen die Meeting-Zahl, wann das Meeting endet („14:00 Uhr · noch 59 min"), wie gut
 deine eigene Verbindung ist (siehe [Verbindungsanzeige](#verbindungsanzeige)) und wie
